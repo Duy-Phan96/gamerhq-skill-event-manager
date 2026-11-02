@@ -18,10 +18,17 @@ Implemented:
 - read-only V1 reconciliation preserving all input state and references;
 - package conformance, portability, domain, migration and lifecycle tests.
 
-Not production ready: managed Discord chat/card/voice adapter, full legacy import
-and single-authority cutover, owner/member Discord editor and complete web
-participant/history controls are still required. Health intentionally reports
-degraded. A package install does not imply Discord integration or live acceptance.
+The candidate now consumes the public Host managed-resource port for one stable
+chat/card and occurrence-scoped voice, supplies the six-table transactional import
+plan, preserves finite V1 schedules, and exposes revision-safe occurrence editing.
+The companion Host implements backup/freshness checks and an authority barrier.
+Configuration/participation writes are serialized against resource effects, and
+change history is archived in separate atomic storage rows.
+
+Production release still requires accepted companion contracts, private artifact
+delivery, staging rehearsal and explicit rollout approval. Interrupted resource
+effects fail closed for Host verification. A healthy port check is not live Discord
+acceptance. No live acceptance or production cutover has been performed.
 
 ## Development
 

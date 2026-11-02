@@ -1,0 +1,74 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from skill_runtime import ManagementConflictError
+
+from gamerhq_skill_event_manager.import_v1 import build_import
+from gamerhq_skill_event_manager.service import EventService
+from test_domain import config, timestamp
+from test_import_v1 import snapshot
+from test_service import Storage
+
+
+def test_one_stable_area_for_multiple_occurrences_and_revision_safe_resource_effects():
+    async def scenario():
+        storage = Storage()
+        service = EventService(storage, clock=lambda: timestamp("2030-01-06T00:00"))
+        event = await service.create({**config().to_dict(), "members": ["10"], "ownerId": "10"})
+        await service.materialize(event["id"])
+        keys = []
+        async def ensure(**kwargs):
+            keys.append(kwargs["key"])
+            with pytest.raises(ManagementConflictError):
+                await service.update({**config().to_dict(), "eventId": event["id"], "revision": 1})
+            return {"channelId": "100", "messageId": "200"}
+        resources = SimpleNamespace(ensure_area=ensure)
+        await service.reconcile(event["id"], resources)
+        await service.reconcile(event["id"], resources)
+        assert len(await service.occurrences(event["id"])) == 12
+        assert keys == [event["resourceKey"], event["resourceKey"]]
+        assert await storage.get("effect.v1:" + event["id"]) is None
+        changed = await service.update({**config(name="Updated").to_dict(), "eventId": event["id"], "revision": 1})
+        assert changed["chat"] == {"channelId": "100", "messageId": "200"}
+        assert len((await service.history(event["id"]))["changes"]) == 1
+    asyncio.run(scenario())
+
+
+def test_legacy_finite_schedule_requires_explicit_conversion_and_keeps_original_seconds():
+    async def scenario():
+        plan = build_import(snapshot(), guild_id=1)
+        storage = Storage()
+        storage.data.update(plan["writes"])
+        service = EventService(storage, clock=lambda: 1999999900)
+        event = await service.get("series-7")
+        times = service.schedule(event, after=1999999990, through=2000000000 + 60 * 86400)
+        assert len(times) == 4 and times[0] == 2000000000
+        payload = {**event["config"], "eventId": event["id"], "revision": 1, "localTime": "20:00"}
+        with pytest.raises(ValueError, match="legacy"):
+            await service.update(payload)
+        updated = await service.update({**payload, "convertLegacySchedule": True})
+        assert "legacyRecurrence" not in updated
+    asyncio.run(scenario())
+
+
+def test_voice_identity_is_occurrence_scoped_and_retired_only_through_host_port():
+    async def scenario():
+        now = timestamp("2030-01-07T18:50")
+        service = EventService(Storage(), clock=lambda: now)
+        event = await service.create({**config(voiceEnabled=True, autoEnroll=True).to_dict(), "members": ["10"], "ownerId": "10"})
+        rows = await service.materialize(event["id"])
+        resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "100", "messageId": "200"}),
+            ensure_voice=AsyncMock(return_value={"channelId": "300"}), retire_voice=AsyncMock(return_value=True))
+        await service.reconcile(event["id"], resources)
+        await service.reconcile(event["id"], resources)
+        assert resources.ensure_voice.await_args_list[0].kwargs["key"] == resources.ensure_voice.await_args_list[1].kwargs["key"]
+        first = (await service.occurrences(event["id"]))[0]
+        assert first["voice"] == {"channelId": "300"}
+        active = await service.transition(event["id"], first["startAt"], "active", revision=first["revision"])
+        await service.transition(event["id"], first["startAt"], "completed", revision=active["revision"], attendance=["10"])
+        await service.reconcile(event["id"], resources)
+        assert resources.retire_voice.await_args.kwargs["key"] == "voice:" + first["id"]
+        assert (await service.occurrences(event["id"]))[0]["voice"] is None
+    asyncio.run(scenario())

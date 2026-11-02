@@ -1,5 +1,5 @@
 # Candidate SDK dependency. Release requires accepted public SDK 0.3.x.
-gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/archive/3c456c39c05ccaecebee1df8b140d7221378ab33.zip
+gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/archive/5e67265c6af3a7bf785683b18b006bd338955803.zip
 tzdata==2026.3
 pytest==9.1.1
 setuptools==80.9.0

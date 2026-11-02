@@ -20,7 +20,7 @@ include = ["gamerhq_skill_event_manager*"]
 skill-id = "event-manager"
 runtime-api = "1"
 sdk = ">=0.3,<0.4"
-capabilities = ["storage.skill", "storage.atomic", "scheduler.jobs"]
+capabilities = ["storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

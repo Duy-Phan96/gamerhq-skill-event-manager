@@ -7,6 +7,8 @@ import json
 import re
 import time
 import uuid
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from skill_runtime import ManagementConflictError
 from .domain import EventConfig, member_ids
@@ -49,10 +51,15 @@ class EventService:
         return result
 
     def present(self, event):
-        return {**copy.deepcopy(event), **EventConfig.parse(event["config"]).preview(self.clock())}
+        preview = EventConfig.parse(event["config"]).preview(self.clock())
+        if event.get("legacyRecurrence") and preview["nextOccurrence"] is not None:
+            after = max(self.clock(), preview["nextOccurrence"] - 1)
+            times = self.schedule(event, after=after, through=after + 8 * 86400)
+            preview["nextOccurrence"] = times[0] if times else None
+        return {**copy.deepcopy(event), "active": event["status"] == "active", **preview}
 
     def draft(self, payload):
-        config = {k: v for k, v in payload.items() if k not in ("eventId", "revision", "members", "invited", "requestId")}
+        config = {k: v for k, v in payload.items() if k not in ("eventId", "revision", "members", "invited", "requestId", "ownerId", "convertLegacySchedule")}
         # Select-option values are strings in Management UI Schema V1.
         if isinstance(config.get("weekdays"), (list, tuple)):
             config["weekdays"] = [int(d) if isinstance(d, str) and d in "0123456" and len(d) == 1 else d for d in config["weekdays"]]
@@ -62,10 +69,21 @@ class EventService:
         config = self.draft(payload)
         event_id = payload.get("eventId")
         existing = await self.get(event_id) if event_id else None
-        members = member_ids(payload.get("members", existing["members"] if existing else []))
-        invited = member_ids(payload.get("invited", existing["invited"] if existing else []))
+        if existing is None and config.kind == "once" and config.preview(self.clock())["nextOccurrence"] is None:
+            raise ValueError("A new one-time event must start in the future.")
+        def ids(value):
+            return member_ids([part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value)
+        members = ids(payload.get("members", existing["members"] if existing else []))
+        invited = ids(payload.get("invited", existing["invited"] if existing else []))
+        if existing and existing.get("legacyRecurrence") and any(config.to_dict()[key] != existing["config"][key]
+                for key in ("kind", "startDate", "localTime", "timezone", "weekdays")):
+            if payload.get("convertLegacySchedule") is not True:
+                raise ValueError("Explicitly confirm replacement of the legacy recurrence/end policy before changing its schedule.")
         if len(members) > config.maxPlayers:
             raise ValueError("Maximum players cannot be smaller than current membership.")
+        if existing and any(len(row["participants"]) > config.maxPlayers for row in await self.occurrences(existing["id"])
+                            if row["status"] in ("scheduled", "active")):
+            raise ValueError("Maximum players cannot be smaller than existing occurrence participation.")
         return {"config": config.to_dict(), "members": members, "invited": invited, **config.preview(self.clock())}
 
     async def create(self, payload, *, event_id=None):
@@ -79,6 +97,8 @@ class EventService:
         event = {"id": event_id, "revision": 1, "status": "active", "config": validated["config"],
                  "members": validated["members"], "invited": validated["invited"],
                  "resourceKey": f"event:{event_id}", "chat": None, "createdAt": self.clock(), "createFingerprint": fingerprint}
+        if payload.get("ownerId") is not None:
+            event["ownerId"] = member_ids([payload["ownerId"]])[0]
         if not await self.storage.compare_and_set(self.key(event_id), None, event):
             existing = await self.get(event_id)
             if supplied_id is not None and existing.get("createFingerprint") == fingerprint:
@@ -95,12 +115,13 @@ class EventService:
         validated = await self.validate(payload)
         after = {**before, "revision": before["revision"] + 1,
                  "config": validated["config"], "members": validated["members"], "invited": validated["invited"]}
-        # The prior state is part of the same atomic document until an audit
-        # exporter is available. Bounded history fails explicitly at host size
-        # limits; it is never silently discarded.
-        after["changes"] = [*before.get("changes", []),
-                            {"revision": before["revision"], "config": before["config"], "at": self.clock()}]
-        if not await self.storage.compare_and_set(self.key(before["id"]), before, after):
+        if payload.get("convertLegacySchedule") is True:
+            after.pop("legacyRecurrence", None)
+        change = {"revision": before["revision"], "config": before["config"], "members": before["members"],
+                  "invited": before["invited"], "at": self.clock()}
+        lock_key = "effect.v1:" + before["id"]
+        if not await self.storage.transact(checks={self.key(before["id"]): before, lock_key: None},
+                writes={self.key(before["id"]): after, f"change.v2:{before['id']}:{before['revision']}": change}):
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
 
@@ -113,9 +134,61 @@ class EventService:
         if before["status"] == "deleted":
             raise ValueError("Deleted events are retained for history.")
         after = {**before, "status": status, "revision": revision + 1}
-        if not await self.storage.compare_and_set(self.key(event_id), before, after):
+        if not await self.storage.transact(checks={self.key(event_id): before, "effect.v1:" + event_id: None},
+                                          writes={self.key(event_id): after}):
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
+
+    async def reconcile(self, event_id, resources):
+        event = await self.get(event_id)
+        lock_key = "effect.v1:" + event_id
+        token = {"token": str(uuid.uuid4()), "startedAt": self.clock()}
+        if not await self.storage.transact(checks={self.key(event_id): event, lock_key: None}, writes={lock_key: token}):
+            raise ManagementConflictError("Event synchronization is in progress; retry.")
+        try:
+            config = EventConfig.parse(event["config"])
+            if event["status"] == "deleted":
+                return event
+            occurrences = await self.occurrences(event_id)
+            now = self.clock()
+            active = [row for row in occurrences if row["status"] in ("active", "scheduled") and
+                      row["startAt"] + config.durationMinutes * 60 >= now]
+            current = min(active, key=lambda row: row["startAt"]) if active else None
+            allowed = set(event["members"]) | set(event["invited"]) | ({event["ownerId"]} if event.get("ownerId") else set())
+            if current:
+                allowed.update(current["participants"])
+            preview = config.preview(now)
+            text = f"**{config.name}**\n{config.description}\n{preview['summary']}\nStatus: {event['status']}"
+            if current:
+                text += f"\nCurrent/next: <t:{current['startAt']}:F> · {len(current['participants'])}/{config.maxPlayers} participants"
+            area = await resources.ensure_area(key=event["resourceKey"], name=config.name,
+                visibility=config.visibility, member_ids=tuple(sorted(int(value) for value in allowed)),
+                chat_enabled=config.chatEnabled, overview=text[:4000])
+            if current and event["status"] == "active" and config.voiceEnabled and now >= current["startAt"] - config.voiceLeadMinutes * 60:
+                voice = await resources.ensure_voice(key="voice:" + current["id"], name=config.name,
+                    member_ids=tuple(sorted(int(value) for value in set(current["participants"]) | ({event["ownerId"]} if event.get("ownerId") else set()))))
+                await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + current["id"]: current},
+                    writes={"occurrence.v2:" + current["id"]: {**current, "voice": dict(voice)}})
+            for row in occurrences:
+                if row["status"] in ("completed", "cancelled") and row.get("voice"):
+                    if await resources.retire_voice(key="voice:" + row["id"]):
+                        await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
+                            writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
+            after = {**event, "chat": dict(area)}
+            if not await self.storage.transact(checks={self.key(event_id): event, lock_key: token}, writes={self.key(event_id): after}):
+                raise ManagementConflictError("Event changed during synchronization.")
+            return after
+        finally:
+            # A process crash leaves a visible durable effect claim. The Host
+            # recovery operation must verify no old worker remains before clearing.
+            await self.storage.transact(checks={lock_key: token}, writes={lock_key: None})
+
+    async def history(self, event_id):
+        event = await self.get(event_id)
+        changes = list(event.get("changes", []))
+        async for key in self.keys("change.v2:" + event_id + ":"):
+            changes.append(await self.storage.get(key))
+        return {"occurrences": await self.occurrences(event_id), "changes": changes}
 
     async def occurrences(self, event_id):
         await self.get(event_id)
@@ -134,13 +207,14 @@ class EventService:
         if event["status"] != "active":
             return []
         config = EventConfig.parse(event["config"])
-        times = config.occurrences(after=now, through=now + horizon_days * 86400)
+        times = self.schedule(event, after=now, through=now + horizon_days * 86400)
         created = []
         for stamp in times:
             row = {"id": f"{event_id}:{stamp}", "eventId": event_id, "startAt": stamp,
                    "status": "scheduled", "participants": list(event["members"]) if config.autoEnroll else [],
                    "attendance": [], "voice": None, "revision": 1, "configSnapshot": config.to_dict()}
-            if await self.storage.compare_and_set("occurrence.v2:" + row["id"], None, row):
+            if await self.storage.transact(checks={self.key(event_id): event, "effect.v1:" + event_id: None,
+                    "occurrence.v2:" + row["id"]: None}, writes={"occurrence.v2:" + row["id"]: row}):
                 created.append(row)
             else:
                 key = "occurrence.v2:" + row["id"]
@@ -151,15 +225,37 @@ class EventService:
                     after.pop("cancellationReason", None)
                     if after != existing:
                         after["revision"] += 1
-                        await self.storage.compare_and_set(key, existing, after)
+                        await self.storage.transact(checks={self.key(event_id): event, "effect.v1:" + event_id: None,
+                            key: existing}, writes={key: after})
         # Historical/completed rows remain immutable. Removed future slots are
         # cancelled, never deleted, so attendance and participation remain intact.
         for row in await self.occurrences(event_id):
             if row["status"] == "scheduled" and now < row["startAt"] <= now + horizon_days * 86400 and row["startAt"] not in times:
-                await self.storage.compare_and_set("occurrence.v2:" + row["id"], row,
-                                                   {**row, "status": "cancelled", "cancellationReason": "schedule_changed",
-                                                    "revision": row["revision"] + 1})
+                key = "occurrence.v2:" + row["id"]
+                await self.storage.transact(checks={self.key(event_id): event, "effect.v1:" + event_id: None, key: row},
+                    writes={key: {**row, "status": "cancelled", "cancellationReason": "schedule_changed", "revision": row["revision"] + 1}})
         return created
+
+    def schedule(self, event, *, after, through):
+        config = EventConfig.parse(event["config"])
+        legacy = event.get("legacyRecurrence")
+        seconds = int(legacy["firstStartAt"]) % 60 if legacy else 0
+        times = [stamp + seconds for stamp in config.occurrences(after=after - seconds, through=through - seconds)]
+        if not legacy:
+            return times
+        anchor = datetime.fromtimestamp(legacy["firstStartAt"], ZoneInfo(config.timezone)).date()
+        weekdays = legacy["weekdays"]
+        result = []
+        for stamp in times:
+            if legacy.get("untilAt") is not None and stamp > legacy["untilAt"]:
+                continue
+            day = datetime.fromtimestamp(stamp, ZoneInfo(config.timezone)).date()
+            distance = (day - anchor).days
+            full, remainder = divmod(distance + 1, 7)
+            count = full * len(weekdays) + sum((anchor + timedelta(days=offset)).weekday() in weekdays for offset in range(remainder))
+            if legacy.get("occurrenceLimit") is None or count <= legacy["occurrenceLimit"]:
+                result.append(stamp)
+        return result
 
     async def participate(self, event_id, start_at, members, *, revision):
         event = await self.get(event_id)
@@ -170,12 +266,12 @@ class EventService:
             raise ValueError("Occurrence is full.")
         key = f"occurrence.v2:{event_id}:{int(start_at)}"
         before = await self.storage.get(key)
-        if before is None or before["status"] != "scheduled":
+        if before is None or before["status"] not in ("scheduled", "active"):
             raise ValueError("Occurrence is unavailable.")
         if type(revision) is not int or revision != before["revision"]:
             raise ManagementConflictError("Occurrence membership changed.")
         after = {**before, "participants": members, "revision": revision + 1}
-        if not await self.storage.compare_and_set(key, before, after):
+        if not await self.storage.transact(checks={self.key(event_id): event, "effect.v1:" + event_id: None, key: before}, writes={key: after}):
             raise ManagementConflictError("Occurrence membership changed.")
         return after
 
@@ -198,7 +294,7 @@ class EventService:
             after["attendance"] = member_ids(attendance)
             if not set(after["attendance"]).issubset(before["participants"]):
                 raise ValueError("Attendance must belong to this occurrence's participants.")
-        if not await self.storage.compare_and_set(key, before, after):
+        if not await self.storage.transact(checks={self.key(event_id): event, "effect.v1:" + event_id: None, key: before}, writes={key: after}):
             raise ManagementConflictError("Occurrence changed; reload.")
         return after
 

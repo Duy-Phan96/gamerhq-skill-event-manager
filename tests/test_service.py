@@ -27,6 +27,16 @@ class Storage:
     async def list_keys(self, *, prefix, after="", limit=100):
         return tuple(sorted(k for k in self.data if k.startswith(prefix) and k > after)[:limit])
 
+    async def transact(self, *, checks, writes):
+        if any(self.data.get(key) != value for key, value in checks.items()):
+            return False
+        for key, value in writes.items():
+            if value is None:
+                self.data.pop(key, None)
+            else:
+                self.data[key] = copy.deepcopy(value)
+        return True
+
 
 def run(scenario):
     return asyncio.run(scenario())
@@ -105,7 +115,7 @@ def test_skill_lifecycle_schema_and_management_handlers():
         registration = SimpleNamespace(management=SimpleNamespace(expose=lambda name, handler: handlers.update({name: handler})),
             scheduler=SimpleNamespace(register_handler=MagicMock()))
         await skill.register(registration)
-        ctx = SimpleNamespace(storage=Storage(), scheduler=SimpleNamespace(upsert_job=AsyncMock(), remove_job=AsyncMock()))
+        ctx = SimpleNamespace(storage=Storage(), resources=None, scheduler=SimpleNamespace(upsert_job=AsyncMock(), remove_job=AsyncMock()))
         result = await handlers["event-manager.create.v1"](ctx, {**config().to_dict(), "requestId": "create-1"})
         event_id = result["event"]["id"]
         assert len((await handlers["event-manager.list.v1"](ctx, {}))["events"]) == 1

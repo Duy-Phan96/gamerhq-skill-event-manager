@@ -12,9 +12,9 @@
   "runtimeApi": "1",
   "sdkRequired": ">=0.3,<0.4",
   "capabilities": ["storage.skill", "storage.atomic", "scheduler.jobs"],
-  "status": "UNRELEASED_PREVIEW",
+  "status": "IMPLEMENTED_INTEGRATION_CANDIDATE_PENDING_STAGING",
   "requiredCompanions": ["Host collection createRequestIdKey binding", "Web revision/preview/request-id renderer"],
-  "blockedProductionMilestones": ["managed-resource adapter", "transactional V1 importer and authority cutover", "full Discord/web UX", "artifact deployment orchestration", "live acceptance"],
+  "blockedProductionMilestones": ["accepted companion contracts", "private artifact delivery", "staged deployment orchestration", "live acceptance"],
   "releaseOrder": ["host-sdk", "skill", "host-adapter-and-migration", "web", "staging", "approved-production"],
   "productionApproved": false,
   "liveAcceptanceComplete": false

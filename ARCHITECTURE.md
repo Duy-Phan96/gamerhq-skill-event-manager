@@ -15,12 +15,17 @@ Atomic compare-and-set prevents stale writes and duplicate materialization/claim
 The Host checks both `storage.skill` and `storage.atomic` capabilities. No Skill
 chooses another guild, database path or SQL query through this boundary.
 
-Atomicity is per key. Materialization and configuration changes are not one
-multi-key transaction. The preview has no outbound delivery: the production
-adapter must revalidate current Event/occurrence state before claiming effects,
-and pass race/restart tests before cutover. History in definition `changes` is
-bounded by the Host's explicit 64 KiB per-value limit; archival/export must be
-implemented before production scale. History is never silently pruned.
+The public atomic transaction compares Event/occurrence revisions and effect
+claims before applying grouped changes. Edit history is archived under
+`change.v2:<event>:<revision>` in the same transaction as the edit. Resource
+reconciliation holds a durable per-Event effect claim, blocking configuration and
+participation writes until it finishes. A crash leaves that claim visible for
+trusted Host verification; it is never blindly cleared while an old worker might
+still be active. Values retain the 64 KiB Host limit; history is never pruned.
+
+The Host resources port reconciles one logical Event area/card, permitted members
+and chat state, plus occurrence-scoped temporary voice. The Skill never receives
+Discord objects. Host category/visibility/quota policy remains authoritative.
 
 ## Product semantics
 
@@ -58,7 +63,11 @@ maps one-time rows and series definitions, retains the full source snapshot and
 hash, and flags orphan series, multiple channel candidates, visibility conflicts
 and finite legacy end conditions. It never deletes a channel or permits cutover.
 
-The actual importer is still required: protected backup verification, V1 write
-freeze, transactionally import all event/member/message/claim/proposal state,
-verify identity and permission mappings, switch one authority, exercise rollback.
-No dual-write bridge or second permanent Host V2 implementation is allowed.
+`import_v1.build_import` implements the portable transform. Its versioned
+management API returns native definitions/occurrences, original-ID aliases and
+every source row in all six tables. The Host companion verifies the source and
+backup, validates selected Discord resources, and atomically commits these intents
+with the legacy write barrier. Finite legacy policies and local start seconds are
+retained; schedule conversion requires explicit confirmation. Rollback only
+accepts unchanged imported state and verified external effects. No dual-write
+bridge or second permanent Host V2 implementation is allowed.

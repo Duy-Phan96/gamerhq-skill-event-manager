@@ -54,6 +54,7 @@ class EventConfig:
     autoEnroll: bool = False
     voiceEnabled: bool = False
     chatEnabled: bool = True
+    voiceLeadMinutes: int = 15
 
     @classmethod
     def parse(cls, payload):
@@ -94,6 +95,7 @@ class EventConfig:
             raise ValueError("Choose public or private visibility.")
         integer(event.maxPlayers, "Maximum players", 1, 500)
         integer(event.durationMinutes, "Duration", 1, 1440)
+        integer(event.voiceLeadMinutes, "Voice lead time", 0, 120)
         for name in ("autoEnroll", "voiceEnabled", "chatEnabled"):
             if type(getattr(event, name)) is not bool:
                 raise ValueError(f"{name} must be boolean.")

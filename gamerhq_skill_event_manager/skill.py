@@ -1,15 +1,16 @@
 """Runtime lifecycle and one schema for every trusted management surface."""
 from __future__ import annotations
+from datetime import datetime, timedelta, timezone
 
 from skill_runtime import (ManagementApiContract, ManagementCollectionOperations,
     ManagementCollectionSchema, ManagementField, ManagementFieldOption, ManagementSection,
     ManagementUiSchema, SkillHealth, SkillManagementApis, SkillManifest)
 
-from .domain import DAY_NAMES
+from .domain import DAY_NAMES, member_ids
 from .service import EventService
 
 PREFIX = "event-manager."
-OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history")
+OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active", "participate", "transition", "reconcile", "resolve-legacy", "describe", "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update")
 
 
 def field(key, label, kind="string", **kwargs):
@@ -32,26 +33,38 @@ FIELDS = (
     field("durationMinutes", "Duration in minutes", "integer", minimum=1, maximum=1440),
     field("autoEnroll", "Automatically enroll event members", "boolean"),
     field("voiceEnabled", "Temporary voice channel", "boolean"),
+    field("voiceLeadMinutes", "Voice lead time (minutes)", "integer", minimum=0, maximum=120),
     field("chatEnabled", "Persistent event chat", "boolean"),
+    field("members", "Event members (comma-separated Discord IDs)", "long_text"),
+    field("invited", "Invited members (comma-separated Discord IDs)", "long_text"),
+    field("convertLegacySchedule", "Confirm replacement of the legacy recurrence/end condition", "boolean"),
 )
 
 SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write_contract=PREFIX + "create.v1",
     sections=(ManagementSection(id="events", title="Event Manager", description=
-        "Portable preview. Discord chat and voice delivery require the managed-resource Host adapter.", fields=(
+        "Create and edit one persistent event area with separate internal occurrences.", fields=(
         ManagementField(key="events", label="Events", type="collection", config_path="events",
             collection=ManagementCollectionSchema(
                 operations=ManagementCollectionOperations(list_contract=PREFIX+"list.v1", create_contract=PREFIX+"create.v1",
                     get_contract=PREFIX+"get.v1", validate_contract=PREFIX+"validate.v1", update_contract=PREFIX+"update.v1",
+                    set_active_contract=PREFIX+"set-active.v1",
                     delete_preview_contract=PREFIX+"delete-preview.v1", delete_contract=PREFIX+"delete.v1"),
                 item_fields=FIELDS, item_id_payload_key="eventId", item_read_path="event", title_path="config.name",
                 status_path="status", summary_path="summary", revision_path="revision", expected_revision_key="revision",
-                preview_required=True, create_request_id_key="requestId")),)),))
+                preview_required=True, create_request_id_key="requestId")),
+        ManagementField(key="occurrences", label="Occurrence participation", type="collection", config_path="occurrences",
+            collection=ManagementCollectionSchema(operations=ManagementCollectionOperations(
+                list_contract=PREFIX+"occurrences-list.v1", get_contract=PREFIX+"occurrences-get.v1",
+                validate_contract=PREFIX+"occurrences-validate.v1", update_contract=PREFIX+"occurrences-update.v1"),
+                item_fields=(field("participants", "Participants (comma-separated Discord IDs)", "long_text"),),
+                item_id_payload_key="occurrenceId", item_read_path="occurrence", title_path="name", status_path="status",
+                revision_path="revision", expected_revision_key="revision", preview_required=True)),)),))
 
 
 class EventManagerSkill:
     manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.0", runtime_api_version="1",
-        description="Persistent events and internal occurrences; Discord resource adapter pending.", author="GamerHQ",
-        permissions=("storage.skill", "storage.atomic", "scheduler.jobs"),
+        description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
+        permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
         management_ui=SCHEMA)
 
@@ -64,22 +77,81 @@ class EventManagerSkill:
 
     async def handle(self, ctx, op, payload):
         service = EventService(ctx.storage)
+        if op == "describe":
+            tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+            return {"defaultDraft": {"name": "New Event", "kind": "once", "startDate": tomorrow, "localTime": "19:00",
+                "timezone": "UTC", "weekdays": [], "description": "", "game": "", "visibility": "private", "maxPlayers": 5,
+                "durationMinutes": 120, "autoEnroll": False, "voiceEnabled": False, "chatEnabled": True,
+                "members": "", "invited": "", "convertLegacySchedule": False}}
+        if op == "migrate-plan":
+            from .import_v1 import build_import
+            return build_import(payload["snapshot"], guild_id=ctx.guild_id, decisions=payload.get("decisions"), now=service.clock())
+        if op == "resolve-legacy":
+            return await ctx.storage.get("legacy-reference.v1:" + str(int(payload["legacyEventId"]))) or {}
         if op == "list":
-            return {"events": await service.list()}
+            events = await service.list()
+            occurrences = []
+            for event in events:
+                for row in await service.occurrences(event["id"]):
+                    occurrences.append({**row, "name": event["config"]["name"] + " · " + datetime.fromtimestamp(row["startAt"], timezone.utc).isoformat()})
+            return {"events": events, "occurrences": occurrences}
+        if op == "occurrences-list":
+            return {"occurrences": (await self.handle(ctx, "list", {}))["occurrences"]}
+        if op.startswith("occurrences-"):
+            event_id, stamp = str(payload["occurrenceId"]).rsplit(":", 1)
+            event = await service.get(event_id)
+            row = next((row for row in await service.occurrences(event_id) if row["startAt"] == int(stamp)), None)
+            if row is None:
+                raise ValueError("Occurrence does not exist in this tenant.")
+            if op == "occurrences-get":
+                return {"occurrence": {**row, "participants": ",".join(row["participants"])}}
+            raw = payload.get("participants", [])
+            members = member_ids([part.strip() for part in raw.split(",") if part.strip()] if isinstance(raw, str) else raw)
+            if event["status"] != "active" or len(members) > event["config"]["maxPlayers"] or row["status"] not in ("scheduled", "active"):
+                raise ValueError("Occurrence participation is unavailable or exceeds capacity.")
+            if type(payload.get("revision")) is not int or payload["revision"] != row["revision"]:
+                from skill_runtime import ManagementConflictError
+                raise ManagementConflictError("Occurrence changed; reload.")
+            if op == "occurrences-validate":
+                return {"summary": f"{len(members)} participants for this occurrence; other occurrences remain unchanged."}
+            return {"occurrence": await service.participate(event_id, int(stamp), members, revision=payload["revision"]), "synchronizationPending": True}
         if op == "validate":
             return await service.validate(payload)
         if op == "create":
             if not payload.get("requestId"):
                 raise ValueError("Creation requires a stable requestId for safe retries.")
-            return {"event": await service.create(payload)}
+            payload = dict(payload)
+            if getattr(ctx, "actor_id", None) is not None:
+                payload["ownerId"] = str(ctx.actor_id)
+            event = await service.create(payload)
+            await service.materialize(event["id"])
+            return {"event": event, "synchronizationPending": True}
         if op == "update":
-            return {"event": await service.update(payload)}
+            return {"event": await service.update(payload), "synchronizationPending": True}
         event = await service.get(payload["eventId"])
         if op == "get":
             # Editable fields are flat; returned state retains separate mappings.
-            return {"event": {**event["config"], "id": event["id"], "revision": event["revision"]}, "state": service.present(event)}
+            result = {"event": {**event["config"], "members": ",".join(event["members"]), "invited": ",".join(event["invited"]),
+                "convertLegacySchedule": False, "id": event["id"], "revision": event["revision"]},
+                "state": service.present(event), "guildId": str(ctx.guild_id) if hasattr(ctx, "guild_id") else None}
+            history = await service.history(event["id"])
+            result["history"] = {"occurrences": history["occurrences"][-50:], "changes": history["changes"][-20:],
+                "truncated": len(history["occurrences"]) > 50 or len(history["changes"]) > 20}
+            return result
         if op == "history":
-            return {"occurrences": await service.occurrences(event["id"]), "changes": event.get("changes", [])}
+            return await service.history(event["id"])
+        if op == "set-active":
+            if type(payload.get("active")) is not bool:
+                raise ValueError("Active must be boolean.")
+            return {"event": await service.set_status(event["id"], payload["revision"], "active" if payload["active"] else "paused")}
+        if op == "participate":
+            return {"occurrence": await service.participate(event["id"], payload["startAt"], payload["members"], revision=payload["revision"])}
+        if op == "transition":
+            return {"occurrence": await service.transition(event["id"], payload["startAt"], payload["status"], revision=payload["revision"], attendance=payload.get("attendance"))}
+        if op == "reconcile":
+            if ctx.resources is None:
+                raise ValueError("Host managed resources are unavailable.")
+            return {"event": await service.reconcile(event["id"], ctx.resources)}
         if op == "delete-preview":
             return {"eventId": event["id"], "revision": event["revision"], "retention": "All history and Discord resources retained."}
         if op == "delete":
@@ -90,6 +162,15 @@ class EventManagerSkill:
         service = EventService(ctx.storage)
         for event in await service.list():
             await service.materialize(event["id"])
+            now = service.clock()
+            if event["status"] == "active":
+                for occurrence in await service.occurrences(event["id"]):
+                    if occurrence["status"] == "scheduled" and occurrence["startAt"] <= now:
+                        occurrence = await service.transition(event["id"], occurrence["startAt"], "active", revision=occurrence["revision"])
+                    if occurrence["status"] == "active" and occurrence["startAt"] + event["config"]["durationMinutes"] * 60 <= now:
+                        await service.transition(event["id"], occurrence["startAt"], "completed", revision=occurrence["revision"])
+            if ctx.resources is not None:
+                await service.reconcile(event["id"], ctx.resources)
 
     async def enable(self, ctx):
         await self.start(ctx)
@@ -106,4 +187,15 @@ class EventManagerSkill:
 
     async def health_check(self, ctx):
         await ctx.storage.list_keys(prefix="event.v2:", limit=1)
-        return SkillHealth("degraded", "Domain storage ready; Discord resource adapter and V1 cutover not accepted.")
+        if ctx.resources is None:
+            return SkillHealth("degraded", "Host managed resources unavailable.")
+        try:
+            health = await ctx.resources.health()
+            if health.get("state") != "PASS":
+                return SkillHealth("degraded", "Host managed-resource synchronization requires attention.")
+        except (PermissionError, ValueError):
+            return SkillHealth("degraded", "Host resource policy requires configuration.")
+        claims = await ctx.storage.list_keys(prefix="effect.v1:", limit=1)
+        if claims:
+            return SkillHealth("degraded", "Interrupted resource synchronization requires Host recovery verification.")
+        return SkillHealth("PASS", "Domain storage, scheduling and Host managed-resource policy ready.")
