@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gamerhq-skill-event-manager"
+version = "0.1.0"
+description = "Portable Event Manager V2 domain and Skill management contracts"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["gamerhq-skill-sdk>=0.3,<0.4", "tzdata>=2026.3"]
+
+[project.entry-points."gamerhq.skills"]
+event-manager = "gamerhq_skill_event_manager:create_skill"
+
+[tool.setuptools.packages.find]
+include = ["gamerhq_skill_event_manager*"]
+
+[tool.gamerhq]
+skill-id = "event-manager"
+runtime-api = "1"
+sdk = ">=0.3,<0.4"
+capabilities = ["storage.skill", "storage.atomic", "scheduler.jobs"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

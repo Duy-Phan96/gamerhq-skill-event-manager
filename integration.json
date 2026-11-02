@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "sourceRequest": "owner-platform-transformation-2026-11-02",
+  "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/172",
+  "hostContractPR": "https://github.com/Duy-Phan96/GamerHQ/pull/173",
+  "runtimeApi": "1",
+  "sdkRequired": ">=0.3,<0.4",
+  "capabilities": ["storage.skill", "storage.atomic", "scheduler.jobs"],
+  "status": "UNRELEASED_PREVIEW",
+  "requiredCompanions": ["Host collection createRequestIdKey binding", "Web revision/preview/request-id renderer"],
+  "blockedProductionMilestones": ["managed-resource adapter", "transactional V1 importer and authority cutover", "full Discord/web UX", "artifact deployment orchestration", "live acceptance"],
+  "releaseOrder": ["host-sdk", "skill", "host-adapter-and-migration", "web", "staging", "approved-production"],
+  "productionApproved": false,
+  "liveAcceptanceComplete": false
+}
