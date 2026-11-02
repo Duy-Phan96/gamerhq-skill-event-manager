@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "sourceRequest": "owner-platform-transformation-2026-11-02",
+  "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/172",
+  "hostContractPR": "https://github.com/Duy-Phan96/GamerHQ/pull/173",
+  "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/1",
+  "webPR": "https://github.com/Duy-Phan96/gamerhq-web/pull/66",
+  "hostReleaseProposalPR": "https://github.com/Duy-Phan96/GamerHQ/pull/174",
+  "testedSkillCodeCommit": "8c21140d76ddd4e4099bc9dd925276eb98ce0368",
+  "testedHostContractCommit": "5e67265c6af3a7bf785683b18b006bd338955803",
+  "ciEvidence": "Python 3.12/3.14, conformance and package builds passed at 8c21140 (Actions 41457875201); 40 local portable tests passed.",
+  "runtimeApi": "1",
+  "sdkRequired": ">=0.3,<0.4",
+  "capabilities": [
+    "storage.skill",
+    "storage.atomic",
+    "scheduler.jobs",
+    "discord.resources.manage"
+  ],
+  "status": "IMPLEMENTED_INTEGRATION_CANDIDATE_PENDING_STAGING",
+  "requiredCompanions": [
+    "Host #173 merged SDK and cutover contracts",
+    "Host #175 installed-Skill Discord adapter",
+    "Web #66 shared configuration and occurrence editor",
+    "Host #174 staged image worker"
+  ],
+  "blockedProductionMilestones": [
+    "approved private artifact delivery",
+    "protected staging worker/profile",
+    "live Discord and production-shaped data acceptance",
+    "explicit production approval"
+  ],
+  "releaseOrder": [
+    "host-sdk",
+    "skill",
+    "host-adapter-and-migration",
+    "web",
+    "staging",
+    "approved-production"
+  ],
+  "productionApproved": false,
+  "liveAcceptanceComplete": false
+}

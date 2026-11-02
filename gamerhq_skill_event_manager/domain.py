@@ -1,0 +1,145 @@
+"""Persistent Event configuration, independent of delivery platform and storage."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def local_instant(day: date, wall: time, zone: str) -> datetime:
+    """First fold for overlaps; first valid minute after a DST gap.
+
+    The configured wall time remains unchanged for subsequent dates. Handle
+    calendar-date skips (e.g. Pacific/Apia) without two occurrences at one instant.
+    """
+    tz = ZoneInfo(zone)
+    naive = datetime.combine(day, wall)
+    for minute in range(1441):
+        shifted = naive + timedelta(minutes=minute)
+        candidate = shifted.replace(tzinfo=tz, fold=0)
+        if candidate.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None) == shifted:
+            return candidate
+    raise ValueError("Unable to resolve local time.")
+
+
+def integer(value, name, minimum, maximum):
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be an integer between {minimum} and {maximum}.")
+    return value
+
+
+def member_ids(values):
+    if not isinstance(values, (list, tuple)) or len(values) > 500:
+        raise ValueError("Membership must contain at most 500 IDs.")
+    if any(not isinstance(v, str) or not v.isascii() or not v.isdigit() or not 0 < int(v) < 2**64 for v in values):
+        raise ValueError("Member IDs must be positive decimal strings.")
+    return sorted(set(values))
+
+
+@dataclass(frozen=True)
+class EventConfig:
+    name: str
+    kind: str
+    startDate: str
+    localTime: str
+    timezone: str
+    weekdays: tuple[int, ...] = ()
+    description: str = ""
+    game: str = ""
+    visibility: str = "private"
+    maxPlayers: int = 5
+    durationMinutes: int = 120
+    autoEnroll: bool = False
+    voiceEnabled: bool = False
+    chatEnabled: bool = True
+    voiceLeadMinutes: int = 15
+
+    @classmethod
+    def parse(cls, payload):
+        fields = cls.__dataclass_fields__
+        unknown = set(payload) - set(fields)
+        if unknown:
+            raise ValueError("Unknown event configuration field.")
+        values = dict(payload)
+        if not isinstance(values.get("weekdays", []), (list, tuple)):
+            raise ValueError("Select weekdays from Monday through Sunday.")
+        days = values.get("weekdays", [])
+        if any(type(day) is not int or not 0 <= day <= 6 for day in days):
+            raise ValueError("Weekdays must be integers from 0 through 6.")
+        values["weekdays"] = tuple(sorted(set(days)))
+        try:
+            event = cls(**values)
+        except TypeError as exc:
+            raise ValueError("Missing event configuration.") from exc
+        for name, maximum in (("name", 100), ("description", 4000), ("game", 100)):
+            value = getattr(event, name)
+            if not isinstance(value, str) or len(value) > maximum or (name == "name" and not value.strip()):
+                raise ValueError(f"Invalid {name}.")
+        if event.kind not in ("once", "recurring"):
+            raise ValueError("Choose One-time Event or Recurring Event.")
+        if event.kind == "recurring" and not event.weekdays:
+            raise ValueError("Choose at least one weekday.")
+        if event.kind == "once" and event.weekdays:
+            raise ValueError("One-time events cannot select recurring weekdays.")
+        try:
+            ZoneInfo(event.timezone)
+            day = date.fromisoformat(event.startDate)
+            wall = time.fromisoformat(event.localTime)
+            if day.isoformat() != event.startDate or wall.tzinfo or wall.second or wall.microsecond or len(event.localTime) != 5:
+                raise ValueError("Use YYYY-MM-DD and HH:MM local time.")
+        except (TypeError, ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Use a valid date, HH:MM local time and IANA timezone.") from exc
+        if event.visibility not in ("public", "private"):
+            raise ValueError("Choose public or private visibility.")
+        integer(event.maxPlayers, "Maximum players", 1, 500)
+        integer(event.durationMinutes, "Duration", 1, 1440)
+        integer(event.voiceLeadMinutes, "Voice lead time", 0, 120)
+        for name in ("autoEnroll", "voiceEnabled", "chatEnabled"):
+            if type(getattr(event, name)) is not bool:
+                raise ValueError(f"{name} must be boolean.")
+        return event
+
+    def to_dict(self):
+        result = asdict(self)
+        result["weekdays"] = list(self.weekdays)
+        return result
+
+    def occurrences(self, *, after: int, through: int, limit: int = 100):
+        """Bounded rolling window; never scans from a years-old series origin."""
+        integer(limit, "Occurrence limit", 1, 1000)
+        if through <= after:
+            return []
+        tz = ZoneInfo(self.timezone)
+        origin = date.fromisoformat(self.startDate)
+        wall = time.fromisoformat(self.localTime)
+        day = max(origin, datetime.fromtimestamp(after, tz).date() - timedelta(days=1))
+        end = datetime.fromtimestamp(through, tz).date()
+        if (end - day).days > 366:
+            raise ValueError("Materialization horizon cannot exceed 366 days.")
+        result = set()
+        if self.kind == "once":
+            stamp = int(local_instant(origin, wall, self.timezone).timestamp())
+            return [stamp] if after < stamp <= through else []
+        while day <= end and len(result) < limit:
+            if day.weekday() in self.weekdays:
+                resolved = local_instant(day, wall, self.timezone)
+                stamp = int(resolved.timestamp())
+                if resolved.date() == day and after < stamp <= through:
+                    result.add(stamp)
+            day += timedelta(days=1)
+        return sorted(result)
+
+    def preview(self, now: int):
+        if self.kind == "once":
+            summary = f"{self.startDate} at {self.localTime} ({self.timezone})"
+        else:
+            names = [DAY_NAMES[d] for d in self.weekdays]
+            days = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+            summary = f"Every {days} at {self.localTime} ({self.timezone})."
+        # Future start dates need a window around the start, not around now.
+        origin = int(local_instant(date.fromisoformat(self.startDate), time.fromisoformat(self.localTime), self.timezone).timestamp())
+        start = max(now, origin - 1)
+        times = self.occurrences(after=start, through=start + 8 * 86400, limit=1)
+        return {"summary": summary, "nextOccurrence": times[0] if times else None}
