@@ -1,6 +1,8 @@
 """Runtime lifecycle and one schema for every trusted management surface."""
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
+import hmac
+import re
 
 from skill_runtime import (ManagementApiContract, ManagementCollectionOperations,
     ManagementCollectionSchema, ManagementField, ManagementFieldOption, ManagementSection,
@@ -10,7 +12,7 @@ from .domain import DAY_NAMES, member_ids
 from .service import EventService
 
 PREFIX = "event-manager."
-OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active", "participate", "transition", "reconcile", "resolve-legacy", "describe", "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update")
+OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active", "participate", "transition", "reconcile", "resolve-legacy", "join-code", "describe", "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update")
 
 
 def field(key, label, kind="string", **kwargs):
@@ -81,11 +83,31 @@ class EventManagerSkill:
             tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
             return {"defaultDraft": {"name": "New Event", "kind": "once", "startDate": tomorrow, "localTime": "19:00",
                 "timezone": "UTC", "weekdays": [], "description": "", "game": "", "visibility": "private", "maxPlayers": 5,
-                "durationMinutes": 120, "autoEnroll": False, "voiceEnabled": False, "chatEnabled": True,
+                "durationMinutes": 120, "autoEnroll": False, "voiceEnabled": False, "voiceLeadMinutes": 15, "chatEnabled": True,
                 "members": "", "invited": "", "convertLegacySchedule": False}}
         if op == "migrate-plan":
             from .import_v1 import build_import
             return build_import(payload["snapshot"], guild_id=ctx.guild_id, decisions=payload.get("decisions"), now=service.clock())
+        if op == "join-code":
+            code = payload.get("code", "")
+            actor = getattr(ctx, "actor_id", None)
+            if actor is None or not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", code):
+                raise ValueError("Invitation is unavailable.")
+            async for key in service.keys("legacy.v1:events:"):
+                source = await ctx.storage.get(key)
+                token = source.get("share_token") or ""
+                if not source.get("share_enabled") or not isinstance(token, str) or not hmac.compare_digest(token.encode(), code.encode()):
+                    continue
+                alias = await ctx.storage.get("legacy-reference.v1:" + str(source["id"]))
+                event = await service.get(alias["eventId"])
+                rows = await service.occurrences(event["id"])
+                row = next((value for value in rows if value["startAt"] == alias["startAt"]), None)
+                if event["status"] != "active" or event["config"]["visibility"] != "private" or not row or row["status"] not in ("scheduled", "active") or row["startAt"] + row.get("configSnapshot", event["config"])["durationMinutes"] * 60 <= service.clock():
+                    break
+                members = sorted(set(row["participants"]) | {str(actor)})
+                await service.participate(event["id"], row["startAt"], members, revision=row["revision"])
+                return {"eventId": event["id"], "startAt": row["startAt"], "synchronizationPending": True}
+            raise ValueError("Invitation is unavailable.")
         if op == "resolve-legacy":
             return await ctx.storage.get("legacy-reference.v1:" + str(int(payload["legacyEventId"]))) or {}
         if op == "list":

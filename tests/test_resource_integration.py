@@ -102,3 +102,26 @@ def test_restart_finishes_inactive_occurrences_and_retires_voice_without_deletin
             resources.ensure_area.assert_not_awaited()
         assert (await service.get(event["id"]))["chat"]["channelId"] == "100"
     asyncio.run(scenario())
+
+
+def test_migrated_invitation_code_uses_trusted_actor_and_preserves_occurrence_scope():
+    async def scenario():
+        storage = Storage()
+        storage.data.update(build_import(snapshot(), guild_id=1)["writes"])
+        skill = EventManagerSkill()
+        ctx = SimpleNamespace(storage=storage, actor_id=30)
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=1999999900):
+            result = await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code", "ownerId": "999"})
+            assert result["startAt"] == 2000000000
+            row = await storage.get("occurrence.v2:series-7:2000000000")
+            assert row["participants"] == ["10", "30"]
+            with pytest.raises(ValueError, match="unavailable"):
+                await skill.handle(ctx, "join-code", {"code": "invalid"})
+            ctx.actor_id = None
+            with pytest.raises(ValueError, match="unavailable"):
+                await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code"})
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=2000100000):
+            ctx.actor_id = 40
+            with pytest.raises(ValueError, match="unavailable"):
+                await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code"})
+    asyncio.run(scenario())
