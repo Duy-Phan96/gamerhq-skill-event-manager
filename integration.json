@@ -41,6 +41,6 @@
   "productionApproved": false,
   "liveAcceptanceComplete": false,
   "hostStagingPR": "https://github.com/Duy-Phan96/GamerHQ/pull/178",
-  "hostIntegrationCommit": "a519abe09b3c758457e99f256cf221a7d4762646",
+  "hostIntegrationCommit": "a0f49eefbaec5f13c83a13e98c9b348d01db55cd",
   "installedWheelCI": "Private built wheel -> public immutable Host -> offline migration/resources -> isolated Docker probe; no Gateway. Acceptance pending CI."
 }

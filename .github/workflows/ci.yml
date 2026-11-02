@@ -34,7 +34,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: a519abe09b3c758457e99f256cf221a7d4762646
+      HOST_COMMIT: a0f49eefbaec5f13c83a13e98c9b348d01db55cd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -75,6 +75,7 @@ jobs:
           set -euo pipefail
           python -m pip wheel . --no-deps --wheel-dir /tmp/integration-sdk
           docker build --iidfile /tmp/integration-image --tag gamerhq-private-ci-base .
+          umask 077
           python -m tools.skill_stage_smoke --base-image "$(cat /tmp/integration-image)" \
             --sdk-wheel /tmp/integration-sdk/gamerhq_skill_sdk-0.3.0-py3-none-any.whl \
             --candidate-wheel ../private-dist/gamerhq_skill_event_manager-0.1.0-py3-none-any.whl \
