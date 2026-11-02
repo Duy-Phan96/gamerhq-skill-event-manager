@@ -6,9 +6,9 @@
   "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/1",
   "webPR": "https://github.com/Duy-Phan96/gamerhq-web/pull/66",
   "hostReleaseProposalPR": "https://github.com/Duy-Phan96/GamerHQ/pull/174",
-  "testedSkillCodeCommit": "8c21140d76ddd4e4099bc9dd925276eb98ce0368",
+  "testedSkillCodeCommit": "a3ebf2a8ba824ec8a28ee8c6fc2b50dc4bf2c9e1",
   "testedHostContractCommit": "5e67265c6af3a7bf785683b18b006bd338955803",
-  "ciEvidence": "Python 3.12/3.14, conformance and package builds passed at 8c21140 (Actions 41457875201); 40 local portable tests passed.",
+  "ciEvidence": "42 portable tests passed on Python 3.12/3.14 in Skill #2 (Actions 41459106552); 42 local portable tests passed for this CI-only follow-up.",
   "runtimeApi": "1",
   "sdkRequired": ">=0.3,<0.4",
   "capabilities": [
@@ -39,5 +39,8 @@
     "approved-production"
   ],
   "productionApproved": false,
-  "liveAcceptanceComplete": false
+  "liveAcceptanceComplete": false,
+  "hostStagingPR": "https://github.com/Duy-Phan96/GamerHQ/pull/178",
+  "hostIntegrationCommit": "c1a1395e8862da46715c048f5b06a9270154f007",
+  "installedWheelCI": "Private built wheel -> public immutable Host -> offline migration/resources -> isolated Docker probe; no Gateway. Acceptance pending CI."
 }

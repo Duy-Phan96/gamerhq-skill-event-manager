@@ -28,9 +28,64 @@ jobs:
         with:
           name: event-manager-${{ matrix.python }}
           path: dist/*
+  host-integration:
+    # Private wheel remains in this repository's jobs/artifacts. Only public Host
+    # source is fetched; no private credential or live Discord access is needed.
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      HOST_COMMIT: c1a1395e8862da46715c048f5b06a9270154f007
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: event-manager-3.12
+          path: private-dist
+      - name: Prepare exact public Host and actual built Skill wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/Duy-Phan96/GamerHQ.git public-host
+          git -C public-host checkout --detach "$HOST_COMMIT"
+          test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
+          python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
+          python -m pip install --no-deps public-host private-dist/*.whl
+          python -m pip check
+          python - <<'PY'
+          import hashlib, json, pathlib, tomllib
+          metadata = tomllib.loads(pathlib.Path('pyproject.toml').read_text())
+          wheel, = pathlib.Path('private-dist').glob('*.whl')
+          release = {'skillId': 'event-manager', 'distribution': metadata['project']['name'],
+              'version': metadata['project']['version'], 'sha256': hashlib.sha256(wheel.read_bytes()).hexdigest(),
+              'capabilities': metadata['tool']['gamerhq']['capabilities']}
+          pathlib.Path('private-dist/candidate.json').write_text(json.dumps(release))
+          PY
+      - name: Verify real installed-wheel Host migration and resource boundaries
+        working-directory: public-host
+        run: |
+          python -c "from importlib.metadata import distribution; assert distribution('gamerhq-skill-event-manager').version"
+          python -m pytest -q tests/test_event_skill_end_to_end.py tests/test_event_skill_discord.py tests/test_event_authority_cutover.py tests/test_skill_managed_resources.py
+      - name: Build and probe real Event Manager image without a Gateway
+        working-directory: public-host
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip wheel . --no-deps --wheel-dir /tmp/integration-sdk
+          docker build --iidfile /tmp/integration-image --tag gamerhq-private-ci-base .
+          python -m tools.skill_stage_smoke --base-image "$(cat /tmp/integration-image)" \
+            --sdk-wheel /tmp/integration-sdk/gamerhq_skill_sdk-0.3.0-py3-none-any.whl \
+            --candidate-wheel ../private-dist/gamerhq_skill_event_manager-0.1.0-py3-none-any.whl \
+            --candidate-release ../private-dist/candidate.json --evidence-file ../private-dist/host-integration.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-host-integration-evidence
+          path: private-dist/host-integration.json
   prerelease:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, host-integration]
     runs-on: ubuntu-latest
     permissions:
       contents: write
