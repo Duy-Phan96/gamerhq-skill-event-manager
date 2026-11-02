@@ -42,11 +42,11 @@ class EventService:
             raise ValueError("Event does not exist in this tenant.")
         return event
 
-    async def list(self):
+    async def list(self, *, include_deleted=False):
         result = []
         async for key in self.keys("event.v2:"):
             event = await self.storage.get(key)
-            if event and event["status"] != "deleted":
+            if event and (include_deleted or event["status"] != "deleted"):
                 result.append(self.present(event))
         return result
 
@@ -147,6 +147,12 @@ class EventService:
             raise ManagementConflictError("Event synchronization is in progress; retry.")
         try:
             config = EventConfig.parse(event["config"])
+            occurrences = await self.occurrences(event_id)
+            for row in occurrences:
+                if row.get("voice") and (row["status"] in ("completed", "cancelled") or event["status"] == "deleted" or not config.voiceEnabled):
+                    if await resources.retire_voice(key="voice:" + row["id"]):
+                        await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
+                            writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
             if event["status"] == "deleted":
                 return event
             occurrences = await self.occurrences(event_id)
@@ -169,11 +175,6 @@ class EventService:
                     member_ids=tuple(sorted(int(value) for value in set(current["participants"]) | ({event["ownerId"]} if event.get("ownerId") else set()))))
                 await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + current["id"]: current},
                     writes={"occurrence.v2:" + current["id"]: {**current, "voice": dict(voice)}})
-            for row in occurrences:
-                if row["status"] in ("completed", "cancelled") and row.get("voice"):
-                    if await resources.retire_voice(key="voice:" + row["id"]):
-                        await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
-                            writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
             after = {**event, "chat": dict(area)}
             if not await self.storage.transact(checks={self.key(event_id): event, lock_key: token}, writes={self.key(event_id): after}):
                 raise ManagementConflictError("Event changed during synchronization.")

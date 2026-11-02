@@ -160,14 +160,20 @@ class EventManagerSkill:
 
     async def tick(self, ctx, _payload):
         service = EventService(ctx.storage)
-        for event in await service.list():
+        for event in await service.list(include_deleted=True):
             await service.materialize(event["id"])
             now = service.clock()
-            if event["status"] == "active":
-                for occurrence in await service.occurrences(event["id"]):
-                    if occurrence["status"] == "scheduled" and occurrence["startAt"] <= now:
+            for occurrence in await service.occurrences(event["id"]):
+                ends = occurrence["startAt"] + occurrence.get("configSnapshot", event["config"])["durationMinutes"] * 60
+                if occurrence["status"] == "scheduled" and (event["status"] == "deleted" or occurrence["startAt"] <= now):
+                    if event["status"] == "active" and now < ends:
                         occurrence = await service.transition(event["id"], occurrence["startAt"], "active", revision=occurrence["revision"])
-                    if occurrence["status"] == "active" and occurrence["startAt"] + event["config"]["durationMinutes"] * 60 <= now:
+                    else:
+                        occurrence = await service.transition(event["id"], occurrence["startAt"], "cancelled", revision=occurrence["revision"])
+                if occurrence["status"] == "active":
+                    if event["status"] == "deleted":
+                        await service.transition(event["id"], occurrence["startAt"], "cancelled", revision=occurrence["revision"])
+                    elif now >= ends:
                         await service.transition(event["id"], occurrence["startAt"], "completed", revision=occurrence["revision"])
             if ctx.resources is not None:
                 await service.reconcile(event["id"], ctx.resources)

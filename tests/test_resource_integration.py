@@ -1,12 +1,14 @@
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from unittest.mock import patch
 
 import pytest
 from skill_runtime import ManagementConflictError
 
 from gamerhq_skill_event_manager.import_v1 import build_import
 from gamerhq_skill_event_manager.service import EventService
+from gamerhq_skill_event_manager.skill import EventManagerSkill
 from test_domain import config, timestamp
 from test_import_v1 import snapshot
 from test_service import Storage
@@ -71,4 +73,32 @@ def test_voice_identity_is_occurrence_scoped_and_retired_only_through_host_port(
         await service.reconcile(event["id"], resources)
         assert resources.retire_voice.await_args.kwargs["key"] == "voice:" + first["id"]
         assert (await service.occurrences(event["id"]))[0]["voice"] is None
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status", ["paused", "deleted"])
+def test_restart_finishes_inactive_occurrences_and_retires_voice_without_deleting_area(status):
+    async def scenario():
+        start = timestamp("2030-01-07T18:50")
+        storage = Storage()
+        service = EventService(storage, clock=lambda: start)
+        event = await service.create({**config(voiceEnabled=True).to_dict()})
+        first = (await service.materialize(event["id"]))[0]
+        await service.transition(event["id"], first["startAt"], "active", revision=1)
+        resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "100"}),
+            ensure_voice=AsyncMock(return_value={"channelId": "300"}), retire_voice=AsyncMock(return_value=True))
+        await service.reconcile(event["id"], resources)
+        await service.set_status(event["id"], 1, status)
+        resources.ensure_area.reset_mock()
+        resources.ensure_voice.reset_mock()
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=first["startAt"] + 86400):
+            await EventManagerSkill().tick(SimpleNamespace(storage=storage, resources=resources), {})
+        row = (await service.occurrences(event["id"]))[0]
+        assert row["status"] == ("completed" if status == "paused" else "cancelled")
+        assert row["voice"] is None
+        resources.retire_voice.assert_awaited_once()
+        resources.ensure_voice.assert_not_awaited()
+        if status == "deleted":
+            resources.ensure_area.assert_not_awaited()
+        assert (await service.get(event["id"]))["chat"]["channelId"] == "100"
     asyncio.run(scenario())
