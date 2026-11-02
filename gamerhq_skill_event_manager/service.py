@@ -269,6 +269,9 @@ class EventService:
         before = await self.storage.get(key)
         if before is None or before["status"] not in ("scheduled", "active"):
             raise ValueError("Occurrence is unavailable.")
+        excluded = {str(row["user_id"]) for row in before.get("legacyMembers", []) if row.get("status") == "excluded"}
+        if (set(members) - set(event["invited"])) & excluded:
+            raise ValueError("A removed legacy participant requires a new explicit invitation before joining.")
         if type(revision) is not int or revision != before["revision"]:
             raise ManagementConflictError("Occurrence membership changed.")
         after = {**before, "participants": members, "revision": revision + 1}
