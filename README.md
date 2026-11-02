@@ -67,3 +67,11 @@ the UI boundary and normalized to integers in domain storage.
 
 See [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md),
 [release policy](RELEASE_POLICY.md) and [integration record](integration.json).
+
+Private CI also installs the actual built wheel into an immutable public Host
+checkout, runs the Host's offline migration/resource/Discord-boundary tests and
+builds/probes a network-isolated candidate image. Only public SDK entry points
+connect the components. The private wheel stays in this repository's CI and
+artifacts; no production credentials, private Host imports or Gateway are used.
+Prerelease publication waits for this combined check. This evidence does not
+establish GitHub release trust, VPS readiness or live Discord acceptance.
