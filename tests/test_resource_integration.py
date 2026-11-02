@@ -125,3 +125,22 @@ def test_migrated_invitation_code_uses_trusted_actor_and_preserves_occurrence_sc
             with pytest.raises(ValueError, match="unavailable"):
                 await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code"})
     asyncio.run(scenario())
+
+
+def test_migrated_exclusion_cannot_be_bypassed_by_a_retained_invitation_code():
+    async def scenario():
+        source = snapshot()
+        source["members"].append({"event_id": 12, "user_id": 30, "status": "excluded"})
+        storage = Storage()
+        storage.data.update(build_import(source, guild_id=1)["writes"])
+        skill = EventManagerSkill()
+        ctx = SimpleNamespace(storage=storage, actor_id=30)
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=1999999900):
+            with pytest.raises(ValueError, match="invitation"):
+                await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code"})
+            service = EventService(storage)
+            event = await service.get("series-7")
+            await service.update({**event["config"], "eventId": event["id"], "revision": event["revision"], "invited": ["20", "30"]})
+            await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code"})
+            assert (await storage.get("occurrence.v2:series-7:2000000000"))["participants"] == ["10", "30"]
+    asyncio.run(scenario())

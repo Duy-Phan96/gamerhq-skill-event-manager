@@ -1,4 +1,5 @@
 import copy
+import json
 
 import pytest
 
@@ -42,3 +43,43 @@ def test_cross_tenant_or_orphan_relations_cannot_enter_a_batch():
         build_import(source, guild_id=1)
     with pytest.raises(ValueError, match="tenant"):
         build_import(snapshot(), guild_id=2)
+
+
+def test_populated_multi_series_archive_retains_permissions_history_and_every_mapping():
+    template = snapshot()
+    source = {"schemaVersion": template["schemaVersion"], **{table: [] for table in
+        ("series", "events", "members", "messages", "voiceNotifications", "timeProposals")}}
+    decisions = {}
+    for series_id in range(1, 11):
+        series = {**copy.deepcopy(template["series"][0]), "id": series_id, "occurrence_limit": 30}
+        source["series"].append(series)
+        for index in range(30):
+            ident = series_id * 100 + index
+            stamp = 2000000000 + index * 7 * 86400
+            source["events"].append({**copy.deepcopy(template["events"][0]), "id": ident, "series_id": series_id,
+                "start_at": stamp, "status": "completed" if index < 20 else "scheduled",
+                "private_channel_id": ident + 10000, "channel_id": ident + 10000, "message_id": ident + 20000,
+                "share_token": f"synthetic-{ident}"})
+            for user_id, status in ((10, "joined"), (20, "invited"), (30, "excluded")):
+                source["members"].append({"event_id": ident, "user_id": user_id, "status": status})
+            source["messages"].append({"event_id": ident, "channel_id": ident + 10000, "message_id": ident + 20000})
+            source["voiceNotifications"].append({"event_id": ident, "user_id": 10, "sent_at": stamp - 900})
+            source["timeProposals"].append({"id": ident, "event_id": ident, "proposer_id": 10, "start_at": stamp + 900,
+                "status": "ACCEPTED" if index < 20 else "PENDING"})
+        decisions[f"legacy-series-{series_id}"] = {"channelId": series_id * 100 + 20 + 10000}
+    with pytest.raises(ValueError, match="channel"):
+        build_import(source, guild_id=1)
+    before = copy.deepcopy(source)
+    plan = build_import(source, guild_id=1, decisions=decisions, now=2000000000 + 20 * 7 * 86400 - 60)
+    assert source == before and not plan["deleteChannels"]
+    assert plan["writes"]["migration.v1"]["counts"] == {key: len(value) for key, value in source.items() if isinstance(value, list)}
+    assert len([key for key in plan["writes"] if key.startswith("occurrence.v2:")]) == 300
+    for table, rows in source.items():
+        if isinstance(rows, list):
+            assert [plan["writes"][f"legacy.v1:{table}:{index}"] for index in range(len(rows))] == rows
+    for row in source["events"]:
+        alias = plan["writes"][f"legacy-reference.v1:{row['id']}"]
+        occurrence = plan["writes"][f"occurrence.v2:{alias['eventId']}:{alias['startAt']}"]
+        assert occurrence["legacy"] == row and occurrence["participants"] == ["10"]
+        assert occurrence["legacyMembers"][-1]["status"] == "excluded"
+    assert max(len(json.dumps(value).encode()) for value in plan["writes"].values()) < 65536
