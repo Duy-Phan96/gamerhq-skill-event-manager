@@ -34,7 +34,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: c1a1395e8862da46715c048f5b06a9270154f007
+      HOST_COMMIT: a519abe09b3c758457e99f256cf221a7d4762646
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,7 +52,7 @@ jobs:
           git -C public-host checkout --detach "$HOST_COMMIT"
           test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
           python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
-          python -m pip install --no-deps public-host private-dist/*.whl
+          python -m pip install --no-deps ./public-host private-dist/*.whl
           python -m pip check
           python - <<'PY'
           import hashlib, json, pathlib, tomllib
