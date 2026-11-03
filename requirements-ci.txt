@@ -1,5 +1,5 @@
-# Candidate SDK dependency. Release requires accepted public SDK 0.3.x.
-gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/archive/5e67265c6af3a7bf785683b18b006bd338955803.zip
+# Reviewed published SDK preview; pip verifies the immutable wheel SHA256.
+gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/skill-sdk-v0.3.0/gamerhq_skill_sdk-0.3.0-py3-none-any.whl#sha256=1a2136365f7a75449871423d4e57c91a421c4684dafbe067e900d11b60354399
 tzdata==2026.3
 pytest==9.1.1
 setuptools==80.9.0
