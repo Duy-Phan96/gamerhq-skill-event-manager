@@ -34,7 +34,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: a0f49eefbaec5f13c83a13e98c9b348d01db55cd
+      HOST_COMMIT: 2e6a0ea40c40447fd3bae1a3b14fb845d6675b77
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,6 +44,17 @@ jobs:
         with:
           name: event-manager-3.12
           path: private-dist
+      - name: Download and install the checksum-pinned released SDK
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess, sys
+          requirement = next(line for line in Path('requirements-ci.txt').read_text().splitlines()
+              if line.startswith('gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/'))
+          subprocess.run([sys.executable, '-m', 'pip', 'download', '--no-deps', '--dest', '/tmp/integration-sdk', requirement], check=True)
+          PY
+          python -m pip install --no-deps /tmp/integration-sdk/*.whl
       - name: Prepare exact public Host and actual built Skill wheel
         shell: bash
         run: |
@@ -52,7 +63,7 @@ jobs:
           git -C public-host checkout --detach "$HOST_COMMIT"
           test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
           python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
-          python -m pip install --no-deps ./public-host private-dist/*.whl
+          python -m pip install --no-deps private-dist/*.whl
           python -m pip check
           python - <<'PY'
           import hashlib, json, pathlib, tomllib
@@ -73,7 +84,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip wheel . --no-deps --wheel-dir /tmp/integration-sdk
           docker build --iidfile /tmp/integration-image --tag gamerhq-private-ci-base .
           umask 077
           python -m tools.skill_stage_smoke --base-image "$(cat /tmp/integration-image)" \

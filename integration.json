@@ -25,9 +25,8 @@
     "Host #174 staged image worker"
   ],
   "blockedProductionMilestones": [
-    "approved private artifact delivery",
-    "protected staging worker/profile",
-    "live Discord and production-shaped data acceptance",
+    "staging-only credentials and approved private release access",
+    "live Discord/Web and production-shaped migration/rollback acceptance",
     "explicit production approval"
   ],
   "releaseOrder": [
@@ -40,7 +39,20 @@
   ],
   "productionApproved": false,
   "liveAcceptanceComplete": false,
-  "hostStagingPR": "https://github.com/Duy-Phan96/GamerHQ/pull/178",
-  "hostIntegrationCommit": "a0f49eefbaec5f13c83a13e98c9b348d01db55cd",
-  "installedWheelCI": "Private built wheel -> public immutable Host -> offline migration/resources -> isolated Docker probe; no Gateway. Acceptance pending CI."
+  "hostStagingPR": "https://github.com/Duy-Phan96/GamerHQ/pull/182",
+  "hostIntegrationCommit": "2e6a0ea40c40447fd3bae1a3b14fb845d6675b77",
+  "installedWheelCI": "Portable tests consume the published SDK wheel; private-wheel Host boundary tests and Docker probe use accepted Host 2e6a0ea and the same released SDK bytes. No Gateway.",
+  "publishedSdkRelease": {
+    "repository": "Duy-Phan96/GamerHQ",
+    "distribution": "gamerhq-skill-sdk",
+    "version": "0.3.0",
+    "tag": "skill-sdk-v0.3.0",
+    "reviewedCommit": "2e6a0ea40c40447fd3bae1a3b14fb845d6675b77",
+    "sha256": "1a2136365f7a75449871423d4e57c91a421c4684dafbe067e900d11b60354399",
+    "sourceReviewed": true,
+    "allowPrerelease": true
+  },
+  "sdkReleaseCI": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/41602826674",
+  "hostReadOnlyHealthRun": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/41520196432",
+  "hostReadOnlyHealthResult": "PASS_READY_OFFLINE_NO_GATEWAY"
 }

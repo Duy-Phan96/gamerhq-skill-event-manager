@@ -32,8 +32,11 @@ acceptance. No live acceptance or production cutover has been performed.
 
 ## Development
 
-Install a reviewed SDK 0.3.x wheel first. Until that release exists, the candidate
-SDK is pinned in `requirements-ci.txt` to the public Host contract commit.
+Install the reviewed SDK 0.3.0 preview wheel pinned by SHA256 in
+`requirements-ci.txt`. Portable tests consume that published SDK. The private
+Host integration job keeps the released SDK installed and uses those same
+published bytes in its container probe against the exact accepted Host source.
+Preview package publication does not authorize a Gateway or production rollout.
 
 ```text
 python -m pip install -r requirements-ci.txt
