@@ -44,6 +44,17 @@ jobs:
         with:
           name: event-manager-3.12
           path: private-dist
+      - name: Download and install the checksum-pinned released SDK
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess, sys
+          requirement = next(line for line in Path('requirements-ci.txt').read_text().splitlines()
+              if line.startswith('gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/'))
+          subprocess.run([sys.executable, '-m', 'pip', 'download', '--no-deps', '--dest', '/tmp/integration-sdk', requirement], check=True)
+          PY
+          python -m pip install --no-deps /tmp/integration-sdk/*.whl
       - name: Prepare exact public Host and actual built Skill wheel
         shell: bash
         run: |
@@ -68,16 +79,6 @@ jobs:
         run: |
           python -c "from importlib.metadata import distribution; assert distribution('gamerhq-skill-event-manager').version"
           python -m pytest -q tests/test_event_skill_end_to_end.py tests/test_event_skill_discord.py tests/test_event_authority_cutover.py tests/test_skill_managed_resources.py
-      - name: Download the checksum-pinned released SDK for the container probe
-        shell: bash
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          import subprocess, sys
-          requirement = next(line for line in Path('requirements-ci.txt').read_text().splitlines()
-              if line.startswith('gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/'))
-          subprocess.run([sys.executable, '-m', 'pip', 'download', '--no-deps', '--dest', '/tmp/integration-sdk', requirement], check=True)
-          PY
       - name: Build and probe real Event Manager image without a Gateway
         working-directory: public-host
         shell: bash
