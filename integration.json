@@ -17,7 +17,7 @@
     "scheduler.jobs",
     "discord.resources.manage"
   ],
-  "status": "IMPLEMENTED_INTEGRATION_CANDIDATE_PENDING_STAGING",
+  "status": "STAGING_INSTALLED_LIVE_APPLICATION_ACCEPTANCE_PENDING",
   "requiredCompanions": [
     "Host #173 merged SDK and cutover contracts",
     "Host #175 installed-Skill Discord adapter",
@@ -25,8 +25,7 @@
     "Host #174 staged image worker"
   ],
   "blockedProductionMilestones": [
-    "staging-only credentials and approved private release access",
-    "live Discord/Web and production-shaped migration/rollback acceptance",
+    "live Discord/Web application and production-shaped migration/rollback acceptance",
     "explicit production approval"
   ],
   "releaseOrder": [
@@ -53,6 +52,25 @@
     "allowPrerelease": true
   },
   "sdkReleaseCI": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/41602826674",
-  "hostReadOnlyHealthRun": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/41520196432",
-  "hostReadOnlyHealthResult": "PASS_READY_OFFLINE_NO_GATEWAY"
+  "hostReadOnlyHealthRun": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/41900474148",
+  "hostReadOnlyHealthResult": "PASS_HOST_READY_EXISTING_GATEWAY_CHECKED",
+  "referenceCustomerStaging": {
+    "host": "GamerHQ",
+    "recordedDate": "2026-11-04",
+    "version": "0.1.0",
+    "automationActive": true,
+    "publicInstallationVerified": true,
+    "installationSurvivedRestart": true,
+    "controllerCommit": "a1b50573850921e478a2f838e72868853bde6dd7",
+    "hostWorkerCommit": "92db47042d58055cb0debdfd83f11f8508e19809",
+    "activationRun": 41888781495,
+    "installationRun": 41897252409,
+    "postRestartSmokeRun": 41898922241,
+    "healthyRecoveryRun": 41899299449,
+    "hostAcceptancePR": "https://github.com/Duy-Phan96/GamerHQ/pull/207",
+    "liveEventCrudVerified": false,
+    "livePersistentChatVerified": false,
+    "liveRollbackVerified": false,
+    "productionChanged": false
+  }
 }
