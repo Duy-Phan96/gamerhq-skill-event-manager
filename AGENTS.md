@@ -29,3 +29,15 @@ destructive migration, credential change or permission expansion is authorized
 by a successful local test or Skill release.
 
 Read README.md, ARCHITECTURE.md, ROADMAP.md and RELEASE_POLICY.md selectively.
+
+## Progressive enhancement
+
+Preserve working behavior and established UX by default. Extend existing systems
+incrementally rather than replacing them wholesale. For every feature: inspect
+existing functionality and UX; find the smallest compatible extension; preserve
+interaction patterns and terminology; avoid broad redesigns unless requested;
+document unavoidable breaking UX changes; explain alternatives before major
+changes requiring product-owner decisions; add regression tests for previously
+supported flows. Apply this across Host, Skills, Web and future components.
+Follow [development policy](PROGRESSIVE_ENHANCEMENT.md). Host UI compatibility
+does not transfer domain ownership out of this Skill.
