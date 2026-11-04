@@ -72,5 +72,14 @@
     "livePersistentChatVerified": false,
     "liveRollbackVerified": false,
     "productionChanged": false
+  },
+  "compactDiscordUx": {
+    "sourceRequest": "owner-restore-existing-event-ux-2026-11-04",
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/208",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/209",
+    "hostSourceCommit": "6a2c74a234d693abe70f5f69dfbb41dbce38bc75",
+    "publicContractsChanged": false,
+    "liveAcceptanceComplete": false,
+    "status": "OFFLINE_HOST_COMPATIBILITY_CANDIDATE"
   }
 }
