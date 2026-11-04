@@ -32,6 +32,9 @@ acceptance. No live acceptance or production cutover has been performed.
 
 ## Development
 
+Follow [progressive enhancement](PROGRESSIVE_ENHANCEMENT.md): preserve working
+behavior and established UX, extend incrementally, and regression-test existing flows.
+
 Install the reviewed SDK 0.3.0 preview wheel pinned by SHA256 in
 `requirements-ci.txt`. Portable tests consume that published SDK. The private
 Host integration job keeps the released SDK installed and uses those same
