@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hmac
 import re
 
-from skill_runtime import (ManagementApiContract, ManagementCollectionOperations,
+from skill_runtime import (ManagementApiContract, ManagementCollectionOperations, ManagementConflictError,
     ManagementCollectionSchema, ManagementField, ManagementFieldOption, ManagementSection,
     ManagementUiSchema, SkillHealth, SkillManagementApis, SkillManifest)
 
@@ -14,7 +14,22 @@ from .service import EventService
 PREFIX = "event-manager."
 OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
     "participate", "attendance", "transition", "reconcile", "resolve-legacy", "join-code", "describe",
-    "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update", "occurrences-delete-preview", "occurrences-delete")
+    "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update", "occurrences-delete-preview", "occurrences-delete",
+    "attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")
+MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership"))
+
+
+def roster_ids(value):
+    return member_ids([part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value)
+
+
+async def consent_payload(service, payload):
+    existing = await service.get(payload["eventId"]) if payload.get("eventId") else {}
+    existing_members = set(existing.get("members", ()))
+    requested = set(roster_ids(payload.get("members", sorted(existing_members))))
+    invited = set(roster_ids(payload.get("invited", existing.get("invited", []))))
+    return {**payload, "members": sorted(requested & existing_members),
+            "invited": sorted(invited | (requested - existing_members - {payload.get("ownerId")}))}
 
 
 def field(key, label, kind="string", **kwargs):
@@ -40,8 +55,8 @@ FIELDS = (
     field("voiceLeadMinutes", "Reminder lead time (minutes)", "integer", minimum=0, maximum=120),
     field("voiceOpenLeadMinutes", "Voice channel opening lead time (minutes)", "integer", minimum=0, maximum=120),
     field("chatEnabled", "Persistent event chat", "boolean"),
-    field("members", "Event members (comma-separated Discord IDs)", "long_text"),
-    field("invited", "Invited members (comma-separated Discord IDs)", "long_text"),
+    field("members", "Current members (new entries receive invitations)", "long_text"),
+    field("invited", "Pending invitations", "long_text"),
 )
 
 SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write_contract=PREFIX + "create.v1",
@@ -67,7 +82,7 @@ SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write
 
 
 class EventManagerSkill:
-    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.1", runtime_api_version="1",
+    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.2", runtime_api_version="1",
         description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
         permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
@@ -76,12 +91,44 @@ class EventManagerSkill:
     async def register(self, ctx):
         for operation in OPERATIONS:
             async def handler(context, payload, op=operation):
-                return await self.handle(context, op, payload)
+                if op not in MEMBER_OPERATIONS:
+                    return await self.handle(context, op, payload)
+                try:
+                    return await self.handle(context, op, payload)
+                except ManagementConflictError as error:
+                    return {"error": str(error), "code": "conflict"}
+                except PermissionError as error:
+                    return {"error": str(error), "code": "forbidden"}
+                except ValueError as error:
+                    return {"error": str(error), "code": "validation"}
             ctx.management.expose(PREFIX + operation + ".v1", handler)
         ctx.scheduler.register_handler("event-manager.materialize.v1", self.tick)
 
     async def handle(self, ctx, op, payload):
         service = EventService(ctx.storage)
+        actor = getattr(ctx, "actor_id", None)
+        if op in MEMBER_OPERATIONS:
+            if actor is None:
+                raise PermissionError("A signed-in server member is required.")
+            actor = str(actor)
+            if op == "leave-membership":
+                if type(payload.get("revision")) is not int:
+                    raise ValueError("Review the membership confirmation again.")
+                return {"message": await service.attendance_action(payload["eventId"], actor, "leave-series",
+                                                                  revision=payload["revision"])}
+            if op == "my-events":
+                return {"events": [{"eventId": event["id"], "name": event["config"]["name"]}
+                    for event in await service.list() if actor in event["members"] or actor == event.get("ownerId")]}
+            if op == "invitations":
+                return {"invitations": await service.pending_invitations(actor)}
+            if op == "invite-response":
+                return await service.respond_to_invitation(payload["eventId"], actor,
+                    revision=payload["revision"], accept=payload["accept"])
+            if op == "attendance-save":
+                return await service.save_attendance(payload["eventId"], actor,
+                    revision=payload["revision"], changes=payload["changes"])
+            return await service.attendance_plan(payload["eventId"], actor, days=payload.get("days", 14),
+                                                 manager=payload.get("manager") is True)
         if op == "describe":
             tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
             return {"defaultDraft": {"name": "New Event", "kind": "once", "startDate": tomorrow, "localTime": "19:00",
@@ -145,25 +192,29 @@ class EventManagerSkill:
             if event["status"] != "active" or len(members) > event["config"]["maxPlayers"] or row["status"] not in ("scheduled", "active"):
                 raise ValueError("Occurrence participation is unavailable or exceeds capacity.")
             if type(payload.get("revision")) is not int or payload["revision"] != row["revision"]:
-                from skill_runtime import ManagementConflictError
                 raise ManagementConflictError("Occurrence changed; reload.")
             if op == "occurrences-validate":
                 return {"summary": f"{len(members)} participants for this occurrence; other occurrences remain unchanged."}
             return {"occurrence": await service.participate(event_id, int(stamp), members, revision=payload["revision"]), "synchronizationPending": True}
         if op == "validate":
-            if not payload.get("eventId") and getattr(ctx, "actor_id", None) is not None:
-                payload = {**payload, "ownerId": str(ctx.actor_id)}
+            if actor is not None:
+                if not payload.get("eventId"):
+                    payload = {**payload, "ownerId": str(actor)}
+                payload = await consent_payload(service, payload)
             return await service.validate(payload)
         if op == "create":
             if not payload.get("requestId"):
                 raise ValueError("Creation requires a stable requestId for safe retries.")
             payload = dict(payload)
-            if getattr(ctx, "actor_id", None) is not None:
-                payload["ownerId"] = str(ctx.actor_id)
+            if actor is not None:
+                payload["ownerId"] = str(actor)
+                payload = await consent_payload(service, payload)
             event = await service.create(payload)
             await service.materialize(event["id"])
             return {"event": event, "synchronizationPending": True}
         if op == "update":
+            if actor is not None:
+                payload = await consent_payload(service, payload)
             event = await service.update(payload)
             return {"event": event, "synchronizationPending": True}
         event = await service.get(payload["eventId"])
@@ -173,7 +224,7 @@ class EventManagerSkill:
             result = {"event": {**config,
                 "remindersEnabled": config.get("remindersEnabled", config["voiceEnabled"]),
                 "voiceOpenLeadMinutes": config.get("voiceOpenLeadMinutes", config["voiceLeadMinutes"]),
-                "members": ",".join(event["members"]), "invited": ",".join(event["invited"]),
+                "members": ",".join(event["members"]), "invited": ",".join(sorted(set(event["invited"]) - set(event["members"]))),
                 "convertLegacySchedule": False, "id": event["id"], "revision": event["revision"]},
                 "guildId": str(ctx.guild_id) if hasattr(ctx, "guild_id") else None}
             history = await service.history(event["id"])
@@ -192,7 +243,7 @@ class EventManagerSkill:
             if actor is None:
                 raise PermissionError("A signed-in event member is required.")
             return {"message": await service.attendance_action(event["id"], str(actor), payload["action"],
-                start_at=payload.get("startAt"))}
+                start_at=payload.get("startAt"), revision=payload.get("revision"))}
         if op == "participate":
             return {"occurrence": await service.participate(event["id"], payload["startAt"], payload["members"], revision=payload["revision"])}
         if op == "transition":
@@ -209,23 +260,33 @@ class EventManagerSkill:
 
     async def tick(self, ctx, _payload):
         service = EventService(ctx.storage)
+        failure = None
         for event in await service.list(include_deleted=True):
-            await service.materialize(event["id"])
-            now = service.clock()
-            for occurrence in await service.occurrences(event["id"]):
-                ends = occurrence["startAt"] + occurrence.get("configSnapshot", event["config"])["durationMinutes"] * 60
-                if occurrence["status"] == "scheduled" and (event["status"] == "deleted" or occurrence["startAt"] <= now):
-                    if event["status"] == "active" and now < ends:
-                        occurrence = await service.transition(event["id"], occurrence["startAt"], "active", revision=occurrence["revision"])
-                    else:
-                        occurrence = await service.transition(event["id"], occurrence["startAt"], "cancelled", revision=occurrence["revision"])
-                if occurrence["status"] == "active":
-                    if event["status"] == "deleted":
-                        await service.transition(event["id"], occurrence["startAt"], "cancelled", revision=occurrence["revision"])
-                    elif now >= ends:
-                        await service.transition(event["id"], occurrence["startAt"], "completed", revision=occurrence["revision"])
-            if ctx.resources is not None:
-                await service.reconcile(event["id"], ctx.resources)
+            try:
+                await self.tick_event(service, event, ctx.resources)
+            except Exception as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    async def tick_event(self, service, event, resources):
+        await service.materialize(event["id"])
+        now = service.clock()
+        for occurrence in await service.occurrences(event["id"]):
+            ends = occurrence["startAt"] + occurrence.get("configSnapshot", event["config"])["durationMinutes"] * 60
+            if occurrence["status"] == "scheduled" and (event["status"] == "deleted" or occurrence["startAt"] <= now):
+                if event["status"] == "active" and now < ends:
+                    occurrence = await service.transition(event["id"], occurrence["startAt"], "active", revision=occurrence["revision"])
+                else:
+                    occurrence = await service.transition(event["id"], occurrence["startAt"], "cancelled", revision=occurrence["revision"])
+            if occurrence["status"] == "active":
+                if event["status"] == "deleted":
+                    await service.transition(event["id"], occurrence["startAt"], "cancelled", revision=occurrence["revision"])
+                elif now >= ends:
+                    await service.transition(event["id"], occurrence["startAt"], "completed", revision=occurrence["revision"])
+        if resources is not None:
+            await service.reconcile(event["id"], resources)
 
     async def enable(self, ctx):
         await self.start(ctx)

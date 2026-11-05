@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2 — attendance planning candidate
+
+- Add two- and four-week attendance plans and atomic, revision-checked session edits.
+- Require signed-in invitees to accept before joining the permanent roster.
+  Pending invitations carry no private chat access or reserved seats.
+- Retain current members, session opt-outs, attendance and resource bindings.
+  Reconcile duplicate invitations and record membership changes in event history.
+- Keep card reconciliation running for other events when one event needs repair.
+
 ## 0.1.1 — staging acceptance candidate
 
 - New series schedule their first date independently of recurring weekdays.

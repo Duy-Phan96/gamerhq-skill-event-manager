@@ -73,6 +73,15 @@
     "liveRollbackVerified": false,
     "productionChanged": false
   },
+  "attendancePlanningCandidate": {
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/208",
+    "skillVersion": "0.1.2",
+    "hostCandidate": "9a07612c101a5b57ecaab00d93948cc7d23644c5",
+    "memberContracts": ["my-events.v1", "attendance-plan.v1", "attendance-save.v1", "invitations.v1", "invite-response.v1", "leave-membership.v1"],
+    "deployedBaseline": {"host": "17858f47480e914956dd241b9f37a328b4c6ac2b", "skill": "0.1.1"},
+    "releaseOrder": ["approved immutable Host candidate", "reviewed Skill wheel", "post-restart smoke", "manual owner acceptance"],
+    "productionApproved": false
+  },
   "november5AcceptanceFollowup": {
     "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/208",
     "hostCandidate": "17858f47480e914956dd241b9f37a328b4c6ac2b",
