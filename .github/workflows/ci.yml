@@ -88,7 +88,7 @@ jobs:
           umask 077
           python -m tools.skill_stage_smoke --base-image "$(cat /tmp/integration-image)" \
             --sdk-wheel /tmp/integration-sdk/gamerhq_skill_sdk-0.3.0-py3-none-any.whl \
-            --candidate-wheel ../private-dist/gamerhq_skill_event_manager-0.1.2-py3-none-any.whl \
+            --candidate-wheel ../private-dist/*.whl \
             --candidate-release ../private-dist/candidate.json --evidence-file ../private-dist/host-integration.json
       - uses: actions/upload-artifact@v4
         with:
