@@ -83,10 +83,10 @@ def test_occurrence_participation_is_separate_and_cancelled_slots_keep_history()
         service = EventService(storage, clock=lambda: timestamp("2030-01-06T00:00"))
         event = await service.create({**config().to_dict(), "members": ["100"]})
         rows = await service.materialize(event["id"])
-        assert rows[0]["participants"] == []
+        assert rows[0]["participants"] == ["100"]
         participated = await service.participate(event["id"], rows[0]["startAt"], ["100"], revision=1)
         assert participated["participants"] == ["100"]
-        assert (await service.occurrences(event["id"]))[1]["participants"] == []
+        assert (await service.occurrences(event["id"]))[1]["participants"] == ["100"]
         await service.update({**config(weekdays=[2]).to_dict(), "eventId": event["id"], "revision": 1})
         await service.materialize(event["id"])
         cancelled = (await service.occurrences(event["id"]))[0]

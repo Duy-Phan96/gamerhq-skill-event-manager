@@ -73,6 +73,16 @@
     "liveRollbackVerified": false,
     "productionChanged": false
   },
+  "november5AcceptanceFollowup": {
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/208",
+    "hostCandidate": "17858f47480e914956dd241b9f37a328b4c6ac2b",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/216",
+    "webPR": "https://github.com/Duy-Phan96/gamerhq-web/pull/68",
+    "skillCandidateVersion": "0.1.1",
+    "baselineStagingPromotion": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/41913605759",
+    "newLiveAcceptanceComplete": false,
+    "productionApproved": false
+  },
   "compactDiscordUx": {
     "sourceRequest": "owner-restore-existing-event-ux-2026-11-04",
     "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/208",

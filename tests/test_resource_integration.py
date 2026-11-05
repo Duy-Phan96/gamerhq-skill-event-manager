@@ -76,6 +76,23 @@ def test_voice_identity_is_occurrence_scoped_and_retired_only_through_host_port(
     asyncio.run(scenario())
 
 
+def test_disabling_chat_and_reminders_does_not_disable_temporary_voice():
+    async def scenario():
+        now = timestamp("2030-01-07T18:50")
+        service = EventService(Storage(), clock=lambda: now)
+        event = await service.create({**config(chatEnabled=False, voiceEnabled=True, remindersEnabled=False,
+            voiceOpenLeadMinutes=5).to_dict(), "ownerId": "10"})
+        resources = SimpleNamespace(ensure_area=AsyncMock(),
+            ensure_voice=AsyncMock(return_value={"channelId": "300"}))
+        await service.reconcile(event["id"], resources)
+        resources.ensure_voice.assert_not_awaited()
+        now = timestamp("2030-01-07T18:55")
+        await service.reconcile(event["id"], resources)
+        resources.ensure_voice.assert_awaited_once()
+        resources.ensure_area.assert_not_awaited()
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("status", ["paused", "deleted"])
 def test_restart_finishes_inactive_occurrences_and_retires_voice_without_deleting_area(status):
     async def scenario():
@@ -99,7 +116,7 @@ def test_restart_finishes_inactive_occurrences_and_retires_voice_without_deletin
         resources.retire_voice.assert_awaited_once()
         resources.ensure_voice.assert_not_awaited()
         if status == "deleted":
-            resources.ensure_area.assert_not_awaited()
+            assert "Deleted" in resources.ensure_area.await_args.kwargs["overview"]
         assert (await service.get(event["id"]))["chat"]["channelId"] == "100"
     asyncio.run(scenario())
 
