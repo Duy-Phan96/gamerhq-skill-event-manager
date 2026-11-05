@@ -59,7 +59,7 @@ def test_host_member_invitee_and_opt_out_semantics_survive_pause_edit_and_restar
         storage = Storage()
         clock = lambda: timestamp("2030-01-03T10:00")
         service = EventService(storage, clock=clock)
-        event = await service.create({**config(startDate="2030-01-03", maxPlayers=3).to_dict(),
+        event = await service.create({**config(startDate="2030-01-03", maxPlayers=4).to_dict(),
                                       "ownerId": "10", "members": ["20"], "invited": ["30"]})
         event_id = event["id"]
         rows = await service.materialize(event_id)
@@ -68,21 +68,22 @@ def test_host_member_invitee_and_opt_out_semantics_survive_pause_edit_and_restar
         with pytest.raises(PermissionError):
             await service.attendance_action(event_id, "40", "join")
         assert "already" in await service.attendance_action(event_id, "10", "join")
-        assert "joined" in await service.attendance_action(event_id, "30", "join")
-        await service.set_status(event_id, 1, "paused")
+        with pytest.raises(PermissionError):
+            await service.attendance_action(event_id, "30", "join")
+        assert (await service.respond_to_invitation(event_id, "30", revision=1, accept=True))["state"] == "accepted"
+        await service.set_status(event_id, 2, "paused")
         with pytest.raises(ValueError, match="currently paused"):
             await service.attendance_action(event_id, "30", "join")
         assert "left" in await service.attendance_action(event_id, "10", "leave")
         assert "not registered" in await service.attendance_action(event_id, "10", "leave")
-        await service.set_status(event_id, 2, "active")
-        await service.update({**event["config"], "eventId": event_id, "revision": 3, "members": ["20", "50"]})
+        await service.set_status(event_id, 3, "active")
+        await service.update({**event["config"], "eventId": event_id, "revision": 4, "members": ["20", "30", "50"]})
         restarted = EventService(storage, clock=clock)
         await restarted.materialize(event_id)
         current, next_row = (await restarted.occurrences(event_id))[:2]
         assert current["id"] == first["id"] and current["participants"] == ["20", "30", "50"]
-        assert next_row["id"] == second["id"] and next_row["participants"] == ["10", "20", "50"]
-        with pytest.raises(ValueError, match="full"):
-            await restarted.attendance_action(event_id, "10", "join")
+        assert next_row["id"] == second["id"] and next_row["participants"] == ["10", "20", "30", "50"]
+        assert "joined" in await restarted.attendance_action(event_id, "10", "join")
         assert "future sessions" in await restarted.attendance_action(event_id, "20", "leave-series")
         assert all("20" not in row["participants"] for row in await restarted.occurrences(event_id))
     run(scenario)
