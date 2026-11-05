@@ -275,16 +275,17 @@ class EventManagerSkill:
         now = service.clock()
         for occurrence in await service.occurrences(event["id"]):
             ends = occurrence["startAt"] + occurrence.get("configSnapshot", event["config"])["durationMinutes"] * 60
+            target = None
             if occurrence["status"] == "scheduled" and (event["status"] == "deleted" or occurrence["startAt"] <= now):
-                if event["status"] == "active" and now < ends:
-                    occurrence = await service.transition(event["id"], occurrence["startAt"], "active", revision=occurrence["revision"])
-                else:
-                    occurrence = await service.transition(event["id"], occurrence["startAt"], "cancelled", revision=occurrence["revision"])
-            if occurrence["status"] == "active":
+                target = "active" if event["status"] == "active" and now < ends else "cancelled"
+            elif occurrence["status"] == "active":
                 if event["status"] == "deleted":
-                    await service.transition(event["id"], occurrence["startAt"], "cancelled", revision=occurrence["revision"])
+                    target = "cancelled"
                 elif now >= ends:
-                    await service.transition(event["id"], occurrence["startAt"], "completed", revision=occurrence["revision"])
+                    target = "completed"
+            if target is not None:
+                await service.transition(event["id"], occurrence["startAt"], target,
+                                         revision=occurrence["revision"], event_revision=event["revision"])
         if resources is not None:
             await service.reconcile(event["id"], resources)
 

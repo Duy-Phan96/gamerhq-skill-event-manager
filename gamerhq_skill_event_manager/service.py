@@ -518,8 +518,10 @@ class EventService:
         await self.participate(event_id, row["startAt"], sorted(participants), revision=row["revision"], expected_event=event)
         return "You joined the next session." if action == "join" else "You left the next session."
 
-    async def transition(self, event_id, start_at, status, *, revision, attendance=None):
+    async def transition(self, event_id, start_at, status, *, revision, attendance=None, event_revision=None):
         event = await self.get(event_id)
+        if event_revision is not None and event_revision != event["revision"]:
+            raise ManagementConflictError("Event changed before the occurrence transition.")
         if status == "active" and event["status"] != "active":
             raise ValueError("Paused/deleted events cannot start occurrences.")
         key = f"occurrence.v2:{event_id}:{int(start_at)}"
