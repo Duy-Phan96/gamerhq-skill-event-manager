@@ -105,6 +105,24 @@ def test_upgrade_enrolls_untouched_future_rosters_and_retains_ambiguous_old_exce
     run(scenario)
 
 
+def test_restoring_a_weekday_does_not_reinstate_removed_private_members():
+    async def scenario():
+        service = EventService(Storage(), clock=lambda: timestamp("2030-01-03T10:00"))
+        event = await service.create({**config(startDate="2030-01-03", weekdays=[0, 4]).to_dict(),
+                                      "ownerId": "10", "members": ["20"]})
+        event_id = event["id"]
+        _, friday, *_ = await service.materialize(event_id)
+        assert friday["participants"] == ["10", "20"]
+        monday = await service.update({**event["config"], "eventId": event_id, "revision": 1, "weekdays": [0]})
+        await service.update({**monday["config"], "eventId": event_id, "revision": 2, "members": ["30"]})
+        await service.update({**event["config"], "eventId": event_id, "revision": 3})
+        await service.materialize(event_id)
+        restored = next(row for row in await service.occurrences(event_id) if row["id"] == friday["id"])
+        assert restored["status"] == "scheduled"
+        assert restored["participants"] == ["10", "30"]
+    run(scenario)
+
+
 def test_cancelled_session_stays_cancelled_and_event_end_preserves_completed_attendance():
     async def scenario():
         storage = Storage()

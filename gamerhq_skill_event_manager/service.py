@@ -161,22 +161,30 @@ class EventService:
         removed = set(before["members"]) - set(after["members"])
         if added or removed or changed_schedule:
             for row in await self.occurrences(before["id"]):
-                if row["status"] != "scheduled" or row["startAt"] <= self.clock():
+                dormant = row["status"] == "cancelled" and row.get("cancellationReason") == "schedule_changed"
+                if (row["status"] != "scheduled" and not dormant) or row["startAt"] <= self.clock():
                     continue
                 exceptions = set(row.get("optOut", ()))
                 exceptions.update(str(item["user_id"]) for item in row.get("legacyMembers", ()) if item.get("status") == "excluded")
                 participants = (set(row["participants"]) - removed) | (added - exceptions)
-                scheduled = not changed_schedule or row["startAt"] in self.schedule(
-                    after, after=row["startAt"] - 1, through=row["startAt"])
+                if changed_schedule:
+                    scheduled = row["startAt"] in self.schedule(after, after=row["startAt"] - 1, through=row["startAt"])
+                else:
+                    scheduled = not dormant
                 if scheduled and len(participants) > after["config"]["maxPlayers"]:
                     raise ValueError("A future session is full. Raise the player limit or free a slot before adding members.")
+                updated = {**row, "participants": sorted(participants)}
+                if scheduled:
+                    updated["status"] = "scheduled"
+                    updated["configSnapshot"] = after["config"]
+                    updated.pop("cancellationReason", None)
+                else:
+                    updated.update(status="cancelled", cancellationReason="schedule_changed")
+                if updated == row:
+                    continue
                 key = "occurrence.v2:" + row["id"]
                 checks[key] = row
-                if scheduled:
-                    writes[key] = {**row, "participants": sorted(participants), "revision": row["revision"] + 1}
-                else:
-                    writes[key] = {**row, "status": "cancelled", "cancellationReason": "schedule_changed",
-                                   "revision": row["revision"] + 1}
+                writes[key] = {**updated, "revision": row["revision"] + 1}
         if not await self.storage.transact(checks=checks, writes=writes):
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
