@@ -24,7 +24,7 @@ def test_shared_management_contract_scopes_actor_and_occurrence_participation():
         result = await skill.handle(ctx, "occurrences-get", {"occurrenceId": first["id"]})
         assert result["occurrence"]["participants"] == "10,20"
         other = await skill.handle(ctx, "occurrences-get", {"occurrenceId": second["id"]})
-        assert other["occurrence"]["participants"] == ""
+        assert other["occurrence"]["participants"] == "10"
         assert skill.manifest.management_ui.sections[0].fields[1].collection.operations.create_contract is None
         with pytest.raises(ValueError):
             await skill.handle(ctx, "occurrences-get", {"occurrenceId": "other:123"})

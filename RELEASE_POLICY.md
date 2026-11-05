@@ -1,6 +1,6 @@
 # Independent release policy
 
-Version 0.1.0 is an unreleased preview. Runtime API 1 and SDK >=0.3,<0.4 are
+The 0.1.x line is a staging preview. Runtime API 1 and SDK >=0.3,<0.4 are
 required. Public contract IDs and storage identities must stay stable within a
 compatible release. Breaking pre-1.0 changes require a minor version bump and
 consumer review. Production consumers pin reviewed bytes; never a moving branch.

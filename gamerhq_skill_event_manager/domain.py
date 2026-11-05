@@ -55,6 +55,8 @@ class EventConfig:
     voiceEnabled: bool = False
     chatEnabled: bool = True
     voiceLeadMinutes: int = 15
+    remindersEnabled: bool | None = None
+    voiceOpenLeadMinutes: int | None = None
 
     @classmethod
     def parse(cls, payload):
@@ -99,14 +101,25 @@ class EventConfig:
         for name in ("autoEnroll", "voiceEnabled", "chatEnabled"):
             if type(getattr(event, name)) is not bool:
                 raise ValueError(f"{name} must be boolean.")
+        if event.remindersEnabled is not None and type(event.remindersEnabled) is not bool:
+            raise ValueError("Reminders must be on or off.")
+        if event.voiceOpenLeadMinutes is not None:
+            integer(event.voiceOpenLeadMinutes, "Voice channel opening lead time", 0, 120)
         return event
 
     def to_dict(self):
         result = asdict(self)
         result["weekdays"] = list(self.weekdays)
+        if self.remindersEnabled is None:
+            result.pop("remindersEnabled")
+        if self.voiceOpenLeadMinutes is None:
+            result.pop("voiceOpenLeadMinutes")
         return result
 
-    def occurrences(self, *, after: int, through: int, limit: int = 100):
+    def first_instant(self):
+        return int(local_instant(date.fromisoformat(self.startDate), time.fromisoformat(self.localTime), self.timezone).timestamp())
+
+    def occurrences(self, *, after: int, through: int, limit: int = 100, independent_first=True):
         """Bounded rolling window; never scans from a years-old series origin."""
         integer(limit, "Occurrence limit", 1, 1000)
         if through <= after:
@@ -119,9 +132,11 @@ class EventConfig:
         if (end - day).days > 366:
             raise ValueError("Materialization horizon cannot exceed 366 days.")
         result = set()
+        first = self.first_instant()
         if self.kind == "once":
-            stamp = int(local_instant(origin, wall, self.timezone).timestamp())
-            return [stamp] if after < stamp <= through else []
+            return [first] if after < first <= through else []
+        if independent_first and after < first <= through:
+            result.add(first)
         while day <= end and len(result) < limit:
             if day.weekday() in self.weekdays:
                 resolved = local_instant(day, wall, self.timezone)
@@ -131,7 +146,7 @@ class EventConfig:
             day += timedelta(days=1)
         return sorted(result)
 
-    def preview(self, now: int):
+    def preview(self, now: int, *, independent_first=True):
         if self.kind == "once":
             summary = f"{self.startDate} at {self.localTime} ({self.timezone})"
         else:
@@ -139,7 +154,9 @@ class EventConfig:
             days = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
             summary = f"Every {days} at {self.localTime} ({self.timezone})."
         # Future start dates need a window around the start, not around now.
-        origin = int(local_instant(date.fromisoformat(self.startDate), time.fromisoformat(self.localTime), self.timezone).timestamp())
+        origin = self.first_instant()
         start = max(now, origin - 1)
-        times = self.occurrences(after=start, through=start + 8 * 86400, limit=1)
-        return {"summary": summary, "nextOccurrence": times[0] if times else None}
+        times = self.occurrences(after=start, through=start + 22 * 86400, limit=3, independent_first=independent_first)
+        first = origin if self.kind == "once" or independent_first else None
+        return {"summary": summary, "firstOccurrence": first, "nextOccurrence": times[0] if times else None,
+                "upcomingOccurrences": times}

@@ -1,6 +1,22 @@
 # Changelog
 
-## 0.1.0 — unreleased preview
+## 0.1.1 — staging acceptance candidate
+
+- New series schedule their first date independently of recurring weekdays.
+- The owner and permanent members reserve capacity in future sessions. Invitations
+  use no capacity until joined. Individual opt-outs survive restart and retain
+  automatic registration for other sessions. Leave is available during pause.
+- Upgrades retain imported schedule rules, IDs and past attendance. Untouched future
+  native rosters can pick up automatic enrollment if capacity allows. Rows with
+  ambiguous membership history retain their recorded roster.
+- Revision-checked cancellation retains series, chat and history. Ending a series
+  cancels its remaining sessions and keeps its bound chat read-only for members.
+- Separate reminder preferences and temporary voice opening time. Reminder claims
+  remain reservations. Delivery requires a supported Host integration.
+- Public v1 contract IDs, capabilities, SDK 0.3.0 compatibility and storage scope
+  are retained. Pair with the reviewed Host Discord adapter for the full UI.
+
+## 0.1.0 — preview
 
 - Native six-table V1 import plans and legacy-ID compatibility aliases.
 - Shared Host resource synchronization for persistent chat/card and per-occurrence voice.

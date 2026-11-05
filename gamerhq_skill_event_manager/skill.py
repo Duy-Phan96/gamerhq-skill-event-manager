@@ -12,7 +12,9 @@ from .domain import DAY_NAMES, member_ids
 from .service import EventService
 
 PREFIX = "event-manager."
-OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active", "participate", "transition", "reconcile", "resolve-legacy", "join-code", "describe", "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update")
+OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
+    "participate", "attendance", "transition", "reconcile", "resolve-legacy", "join-code", "describe",
+    "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update", "occurrences-delete-preview", "occurrences-delete")
 
 
 def field(key, label, kind="string", **kwargs):
@@ -33,13 +35,13 @@ FIELDS = (
         ManagementFieldOption("private", "Private"), ManagementFieldOption("public", "Public"))),
     field("maxPlayers", "Maximum players", "integer", minimum=1, maximum=500),
     field("durationMinutes", "Duration in minutes", "integer", minimum=1, maximum=1440),
-    field("autoEnroll", "Automatically enroll event members", "boolean"),
     field("voiceEnabled", "Temporary voice channel", "boolean"),
-    field("voiceLeadMinutes", "Voice lead time (minutes)", "integer", minimum=0, maximum=120),
+    field("remindersEnabled", "Session reminders", "boolean"),
+    field("voiceLeadMinutes", "Reminder lead time (minutes)", "integer", minimum=0, maximum=120),
+    field("voiceOpenLeadMinutes", "Voice channel opening lead time (minutes)", "integer", minimum=0, maximum=120),
     field("chatEnabled", "Persistent event chat", "boolean"),
     field("members", "Event members (comma-separated Discord IDs)", "long_text"),
     field("invited", "Invited members (comma-separated Discord IDs)", "long_text"),
-    field("convertLegacySchedule", "Confirm replacement of the legacy recurrence/end condition", "boolean"),
 )
 
 SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write_contract=PREFIX + "create.v1",
@@ -57,14 +59,15 @@ SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write
         ManagementField(key="occurrences", label="Occurrence participation", type="collection", config_path="occurrences",
             collection=ManagementCollectionSchema(operations=ManagementCollectionOperations(
                 list_contract=PREFIX+"occurrences-list.v1", get_contract=PREFIX+"occurrences-get.v1",
-                validate_contract=PREFIX+"occurrences-validate.v1", update_contract=PREFIX+"occurrences-update.v1"),
+                validate_contract=PREFIX+"occurrences-validate.v1", update_contract=PREFIX+"occurrences-update.v1",
+                delete_preview_contract=PREFIX+"occurrences-delete-preview.v1", delete_contract=PREFIX+"occurrences-delete.v1"),
                 item_fields=(field("participants", "Participants (comma-separated Discord IDs)", "long_text"),),
                 item_id_payload_key="occurrenceId", item_read_path="occurrence", title_path="name", status_path="status",
                 revision_path="revision", expected_revision_key="revision", preview_required=True)),)),))
 
 
 class EventManagerSkill:
-    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.0", runtime_api_version="1",
+    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.1", runtime_api_version="1",
         description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
         permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
@@ -83,7 +86,8 @@ class EventManagerSkill:
             tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
             return {"defaultDraft": {"name": "New Event", "kind": "once", "startDate": tomorrow, "localTime": "19:00",
                 "timezone": "UTC", "weekdays": [], "description": "", "game": "", "visibility": "private", "maxPlayers": 5,
-                "durationMinutes": 120, "autoEnroll": False, "voiceEnabled": False, "voiceLeadMinutes": 15, "chatEnabled": True,
+                "durationMinutes": 120, "voiceEnabled": False, "voiceLeadMinutes": 15, "voiceOpenLeadMinutes": 15,
+                "remindersEnabled": False, "chatEnabled": True,
                 "members": "", "invited": "", "convertLegacySchedule": False}}
         if op == "migrate-plan":
             from .import_v1 import build_import
@@ -113,8 +117,10 @@ class EventManagerSkill:
         if op == "list":
             events = await service.list()
             occurrences = []
-            for event in events:
-                for row in await service.occurrences(event["id"]):
+            for index, event in enumerate(events):
+                rows = await service.occurrences(event["id"])
+                events[index] = service.present(event, occurrences=rows)
+                for row in rows:
                     occurrences.append({**row, "name": event["config"]["name"] + " · " + datetime.fromtimestamp(row["startAt"], timezone.utc).isoformat()})
             return {"events": events, "occurrences": occurrences}
         if op == "occurrences-list":
@@ -127,6 +133,13 @@ class EventManagerSkill:
                 raise ValueError("Occurrence does not exist in this tenant.")
             if op == "occurrences-get":
                 return {"occurrence": {**row, "participants": ",".join(row["participants"])}}
+            if op == "occurrences-delete-preview":
+                if event["status"] == "deleted" or row["status"] not in ("scheduled", "active"):
+                    raise ValueError("This session has already ended.")
+                return {"revision": row["revision"], "retention": "The event, future sessions, chat and attendance history will be kept."}
+            if op == "occurrences-delete":
+                return {"occurrence": await service.transition(event_id, int(stamp), "cancelled", revision=payload["revision"]),
+                        "synchronizationPending": True}
             raw = payload.get("participants", [])
             members = member_ids([part.strip() for part in raw.split(",") if part.strip()] if isinstance(raw, str) else raw)
             if event["status"] != "active" or len(members) > event["config"]["maxPlayers"] or row["status"] not in ("scheduled", "active"):
@@ -138,6 +151,8 @@ class EventManagerSkill:
                 return {"summary": f"{len(members)} participants for this occurrence; other occurrences remain unchanged."}
             return {"occurrence": await service.participate(event_id, int(stamp), members, revision=payload["revision"]), "synchronizationPending": True}
         if op == "validate":
+            if not payload.get("eventId") and getattr(ctx, "actor_id", None) is not None:
+                payload = {**payload, "ownerId": str(ctx.actor_id)}
             return await service.validate(payload)
         if op == "create":
             if not payload.get("requestId"):
@@ -149,14 +164,20 @@ class EventManagerSkill:
             await service.materialize(event["id"])
             return {"event": event, "synchronizationPending": True}
         if op == "update":
-            return {"event": await service.update(payload), "synchronizationPending": True}
+            event = await service.update(payload)
+            return {"event": event, "synchronizationPending": True}
         event = await service.get(payload["eventId"])
         if op == "get":
             # Editable fields are flat; returned state retains separate mappings.
-            result = {"event": {**event["config"], "members": ",".join(event["members"]), "invited": ",".join(event["invited"]),
+            config = event["config"]
+            result = {"event": {**config,
+                "remindersEnabled": config.get("remindersEnabled", config["voiceEnabled"]),
+                "voiceOpenLeadMinutes": config.get("voiceOpenLeadMinutes", config["voiceLeadMinutes"]),
+                "members": ",".join(event["members"]), "invited": ",".join(event["invited"]),
                 "convertLegacySchedule": False, "id": event["id"], "revision": event["revision"]},
-                "state": service.present(event), "guildId": str(ctx.guild_id) if hasattr(ctx, "guild_id") else None}
+                "guildId": str(ctx.guild_id) if hasattr(ctx, "guild_id") else None}
             history = await service.history(event["id"])
+            result["state"] = service.present(event, occurrences=history["occurrences"])
             result["history"] = {"occurrences": history["occurrences"][-50:], "changes": history["changes"][-20:],
                 "truncated": len(history["occurrences"]) > 50 or len(history["changes"]) > 20}
             return result
@@ -166,6 +187,12 @@ class EventManagerSkill:
             if type(payload.get("active")) is not bool:
                 raise ValueError("Active must be boolean.")
             return {"event": await service.set_status(event["id"], payload["revision"], "active" if payload["active"] else "paused")}
+        if op == "attendance":
+            actor = getattr(ctx, "actor_id", None)
+            if actor is None:
+                raise PermissionError("A signed-in event member is required.")
+            return {"message": await service.attendance_action(event["id"], str(actor), payload["action"],
+                start_at=payload.get("startAt"))}
         if op == "participate":
             return {"occurrence": await service.participate(event["id"], payload["startAt"], payload["members"], revision=payload["revision"])}
         if op == "transition":
