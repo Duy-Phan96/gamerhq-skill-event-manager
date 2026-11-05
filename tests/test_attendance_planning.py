@@ -83,3 +83,21 @@ def test_actor_bound_creation_does_not_force_membership():
         assert (await skill.handle(ctx, "my-events", {}))["events"] == []
         assert len((await skill.handle(ctx, "invitations", {}))["invitations"]) == 1
     run(scenario)
+
+
+def test_invitation_capacity_and_revocation_are_revision_checked():
+    async def scenario():
+        service = EventService(Storage(), clock=lambda: timestamp("2030-01-03T10:00"))
+        event = await service.create({**config(maxPlayers=2).to_dict(), "ownerId": "10", "invited": ["20", "30"]})
+        eid = event["id"]
+        await service.materialize(eid)
+        assert (await service.respond_to_invitation(eid, "20", revision=1, accept=True))["state"] == "accepted"
+        with pytest.raises(ManagementConflictError):
+            await service.respond_to_invitation(eid, "30", revision=1, accept=True)
+        with pytest.raises(ValueError, match="membership"):
+            await service.respond_to_invitation(eid, "30", revision=2, accept=True)
+        assert (await service.get(eid))["invited"] == ["30"]
+        await service.update({**event["config"], "eventId": eid, "revision": 2, "invited": []})
+        assert (await service.respond_to_invitation(eid, "30", revision=2, accept=True))["state"] == "resolved"
+        assert (await service.get(eid))["members"] == ["10", "20"]
+    run(scenario)
