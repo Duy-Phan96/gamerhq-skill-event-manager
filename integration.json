@@ -96,6 +96,10 @@
   },
   "invitationExpiryCandidate": {
     "skillVersion": "0.1.3",
+    "skillReleaseCommit": "1e7192d33084709548defe93e1a3b07d0c138630",
+    "skillCandidatePR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/13",
+    "skillCandidateCI": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/actions/runs/42212952881",
+    "status": "MERGED_AWAITING_PUBLICATION_AND_HOST_STAGING",
     "hostCompatibilityCommit": "29ecf575f3d865b0f32a9d82adf1b06d7969cdc9",
     "hostAdapterPR": "https://github.com/Duy-Phan96/GamerHQ/pull/219",
     "schedulerRevisionPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/11",
