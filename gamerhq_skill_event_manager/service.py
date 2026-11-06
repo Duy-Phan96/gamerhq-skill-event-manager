@@ -126,17 +126,22 @@ class EventService:
         return {"config": config.to_dict(), "members": members, "invited": invited, "invitationTtlHours": invitation_ttl,
                 **preview}
 
-    async def create(self, payload, *, event_id=None):
-        supplied_id = event_id or payload.get("requestId")
-        event_id = supplied_id or str(uuid.uuid4())
-        existing = await self.storage.get(self.key(event_id)) if supplied_id is not None else None
-        validated = await self.validate(payload, require_future=existing is None)
+    @staticmethod
+    def creation_fingerprint(validated):
         fingerprint_fields = {key: validated[key] for key in ("config", "members", "invited")}
         invitation_ttl = validated["invitationTtlHours"]
         if invitation_ttl != DEFAULT_INVITATION_TTL_HOURS:
             fingerprint_fields["invitationTtlHours"] = invitation_ttl
-        fingerprint = hashlib.sha256(json.dumps(fingerprint_fields,
+        return hashlib.sha256(json.dumps(fingerprint_fields,
             sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    async def create(self, payload, *, event_id=None, legacy_retry_payload=None):
+        supplied_id = event_id or payload.get("requestId")
+        event_id = supplied_id or str(uuid.uuid4())
+        existing = await self.storage.get(self.key(event_id)) if supplied_id is not None else None
+        validated = await self.validate(payload, require_future=existing is None)
+        fingerprint = self.creation_fingerprint(validated)
+        invitation_ttl = validated["invitationTtlHours"]
         now = self.clock()
         event = {"id": event_id, "revision": 1, "status": "active", "config": validated["config"],
                  "members": validated["members"], "invited": validated["invited"],
@@ -148,8 +153,20 @@ class EventService:
             event["ownerId"] = member_ids([payload["ownerId"]])[0]
         if existing or not await self.storage.compare_and_set(self.key(event_id), None, event):
             existing = existing or await self.get(event_id)
-            if supplied_id is not None and existing.get("ownerId") == event.get("ownerId") and existing.get("createFingerprint") == fingerprint:
-                return self.present(existing)
+            if supplied_id is not None and existing.get("ownerId") == event.get("ownerId"):
+                stored_fingerprint = existing.get("createFingerprint")
+                if stored_fingerprint == fingerprint:
+                    return self.present(existing)
+                # Older actorless v1 creates fingerprinted the supplied roster
+                # as members. Match it only for replay of an existing create.
+                if legacy_retry_payload is not None:
+                    try:
+                        legacy = await self.validate(legacy_retry_payload, require_future=False)
+                    except ValueError:
+                        pass
+                    else:
+                        if stored_fingerprint == self.creation_fingerprint(legacy):
+                            return self.present(existing)
             raise ManagementConflictError("Event already exists.")
         return self.present(event)
 

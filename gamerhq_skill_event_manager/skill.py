@@ -207,7 +207,8 @@ class EventManagerSkill:
             payload = dict(payload)
             if actor is not None:
                 payload["ownerId"] = str(actor)
-            event = await service.create(await consent_payload(service, payload))
+            event = await service.create(await consent_payload(service, payload),
+                                         legacy_retry_payload=payload if actor is None else None)
             await service.materialize(event["id"])
             return {"event": event, "synchronizationPending": True}
         if op == "update":

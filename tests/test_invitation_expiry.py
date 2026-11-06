@@ -158,3 +158,25 @@ def test_invitation_contract_uses_host_actor_and_guild_storage():
         assert (await skill.handle(ctx, "invite-response", payload))["state"] == "resolved"
 
     run(scenario)
+
+
+def test_actorless_v1_create_replays_legacy_roster_without_granting_new_membership():
+    async def scenario():
+        storage = Storage()
+        service = EventService(storage, clock=lambda: timestamp("2030-01-06T00:00"))
+        draft = {**config().to_dict(), "requestId": "legacy-create", "ownerId": "10", "members": ["20"]}
+        original = await service.create(draft)  # The 0.1.2 actorless handler used the raw draft.
+        legacy = storage.data[service.key(original["id"])]
+        legacy.pop("invitationExpiresAt")
+        legacy.pop("invitationTtlHours")
+        ctx = SimpleNamespace(storage=storage, actor_id=None)
+        skill = EventManagerSkill()
+
+        replay = (await skill.handle(ctx, "create", draft))["event"]
+        assert replay["id"] == original["id"] and replay["members"] == ["10", "20"]
+        with pytest.raises(ManagementConflictError):
+            await skill.handle(ctx, "create", {**draft, "members": ["30"]})
+        fresh = (await skill.handle(ctx, "create", {**draft, "requestId": "fresh-create"}))["event"]
+        assert fresh["members"] == ["10"] and fresh["invited"] == ["20"]
+
+    run(scenario)
