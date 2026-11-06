@@ -67,6 +67,9 @@ same Event. Reusing the key for different input conflicts. `update.v1` and
 requests and `get.v1.event`; the stored definition keeps `config` separate from
 membership, resource identity, revisions and history. Ordinary config changes
 preserve membership. `validate.v1` returns a summary and next occurrence.
+The 0.1.3 candidate adds optional `invitationTtlHours` to event create, update
+and validation. See [invitation expiry and migration](ARCHITECTURE.md#invitation-expiry-and-migration)
+for defaults, compatibility and rollback.
 
 Management UI Schema 1 uses SDK 0.3 collection revision, required-preview and
 creation request ID bindings. Existing generic Host/Web renderers need those
