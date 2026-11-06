@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Guard scheduled lifecycle transitions against concurrent Event edits so an
+  older scheduler tick cannot cancel a session after the organizer resumes it.
+
 ## 0.1.2 — attendance planning candidate
 
 - Add two- and four-week attendance plans and atomic, revision-checked session edits.
