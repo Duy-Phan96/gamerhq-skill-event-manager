@@ -17,7 +17,7 @@ record upgrade history and verify health/rollback. Checksums prove byte identity
 not publisher trust. An automatic update policy must not bypass a breaking,
 capability-expanding or unsafe migration review.
 
-Before production readiness: eliminate the degraded integration state, prove
-complete V1 preservation, persistent Discord area behavior and full UX acceptance,
-and replace candidate SDK input with a reviewed released dependency. No release
-tag, package publication, production rollout or live acceptance is implied by a PR.
+CI consumes the checksum-pinned SDK 0.3.0 release. Before production readiness,
+prove complete V1 preservation, persistent Discord area behavior and full UX
+acceptance. See the [development handoff](DEVELOPMENT_HANDOFF.md) for staging
+evidence and open gates. A PR does not authorize a release or rollout.

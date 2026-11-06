@@ -12,6 +12,7 @@ Implemented:
 - persistent logical Event identity and separate internal occurrences;
 - revision-checked configuration and membership edits;
 - occurrence-local participation, attendance and lifecycle;
+- two- and four-week attendance planning with atomic saves and invitation consent;
 - idempotent rolling materialization, retry-safe creation IDs and reminder claims;
 - scoped public Skill storage with atomic writes and one shared scheduler job;
 - versioned management collection APIs and declarative create/edit schema;
@@ -25,10 +26,11 @@ The companion Host implements backup/freshness checks and an authority barrier.
 Configuration/participation writes are serialized against resource effects, and
 change history is archived in separate atomic storage rows.
 
-Production release still requires accepted companion contracts, private artifact
-delivery, staging rehearsal and explicit rollout approval. Interrupted resource
-effects fail closed for Host verification. A healthy port check is not live Discord
-acceptance. No live acceptance or production cutover has been performed.
+The 0.1.2 prerelease is verified on GamerHQ staging. See the
+[development handoff](DEVELOPMENT_HANDOFF.md) for the exact Host pin, artifact
+verification, public contracts, migration constraints and remaining acceptance.
+Interrupted resource effects fail closed for Host verification. Full manual
+Discord acceptance and production rollout approval are still pending.
 
 ## Development
 
