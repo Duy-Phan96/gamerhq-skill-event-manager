@@ -94,6 +94,18 @@
     "releaseOrder": ["approved immutable Host candidate", "reviewed Skill wheel", "post-restart smoke", "manual owner acceptance"],
     "productionApproved": false
   },
+  "invitationExpiryCandidate": {
+    "skillVersion": "0.1.3",
+    "hostCompatibilityCommit": "29ecf575f3d865b0f32a9d82adf1b06d7969cdc9",
+    "hostAdapterPR": "https://github.com/Duy-Phan96/GamerHQ/pull/219",
+    "schedulerRevisionPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/11",
+    "releaseCIPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/12",
+    "sdkVersionTested": "0.3.0",
+    "runtimeApi": "1",
+    "newCapabilities": [],
+    "manualAcceptance": "https://github.com/Duy-Phan96/GamerHQ/issues/208",
+    "productionApproved": false
+  },
   "november5AcceptanceFollowup": {
     "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/208",
     "hostCandidate": "17858f47480e914956dd241b9f37a328b4c6ac2b",

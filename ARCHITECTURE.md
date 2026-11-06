@@ -5,8 +5,8 @@
 An Event is the stable definition. `resourceKey = event:<id>` identifies its one
 persistent user-facing area. Occurrences have `<event-id>:<UTC-start>` identities
 and retain their own participants, attendance, lifecycle and voice mapping.
-Discord is a Host-rendered view. A future adapter must bind a single managed
-channel/card per Event and temporary voice resources per occurrence.
+Discord is a Host-rendered view. The adapter binds a single managed channel/card
+per Event and temporary voice resources per occurrence.
 
 The Skill stores definitions in `event.v2:<id>`, occurrences in
 `occurrence.v2:<id>:<start>`, and reminder reservations in
@@ -41,9 +41,10 @@ minute. Later dates retain the original configured wall time. Entire skipped
 calendar dates produce no duplicate occurrence. Rolling horizon is 28 days,
 bounded to 90 when explicitly requested, and does not scan from an old origin.
 
-Event membership is separate from participation. `autoEnroll` snapshots Event
-membership only when a new occurrence is materialized. Attendance always starts
-empty and is recorded only at completion for actual occurrence participants.
+Event membership is separate from participation. New occurrences enroll the
+owner and permanent members, subject to capacity. Membership edits update
+eligible future rosters while retaining exceptions. Attendance starts empty and
+is recorded at completion for occurrence participants.
 Configuration edits preserve members and existing occurrence participants.
 Removed future slots are cancelled with `schedule_changed`; restoring those
 slots can reuse their identity and participant state. Explicit cancellation and
@@ -55,7 +56,47 @@ require current revisions. A reminder claim is an at-most-once reservation, not
 proof of delivery: a crash after claiming needs an explicit diagnostic/redrive
 policy. No claim of exactly-once external messaging is made.
 
-## Migration
+## Invitation expiry and migration
+
+`create.v1`, `validate.v1` and `update.v1` accept an optional event-level
+`invitationTtlHours` integer from 1 through 720. The default is 168 hours.
+`get.v1.event` and validation return the effective value. Omitting it during
+an edit retains the configured value. New invitations use the configured
+lifetime at issuance. Changing the lifetime affects future invitations.
+
+The Event stores invitee IDs and absolute UTC expiry seconds. A pending invite
+is eligible while the clock is strictly before its deadline. Expired entries
+disappear from reads immediately. Maintenance removes them and advances the
+Event revision atomically, so a stale organizer form cannot reissue them.
+An organizer can refresh and explicitly invite the player again. Reissue
+requires fresh consent, and revocation removes the previous pending entry.
+
+Records from earlier versions and V1 import retain their existing pending
+invitees. The first successful scheduler maintenance, invitee read or response,
+or organizer detail read or edit assigns missing deadlines using the effective
+lifetime. This one-time grace period starts at that operation because legacy
+records have no reliable issuance timestamp. The migration writes deadlines
+atomically to the existing Event row and preserves the revision when it only
+fills metadata. Restart reads the persisted deadlines. Membership, occurrence
+history, and resource mappings are preserved.
+
+The public member response uses the trusted Host actor and keeps the existing
+`accepted`, `declined` and `resolved` states. New organizer-supplied roster
+entries require consent, including through trusted actorless management calls.
+Acceptance checks expiry again at transaction submission. The atomic write
+checks the Event, resource effect claim, roster token and changed occurrence
+rows, and applies membership and future enrollment together. Pending invitations
+grant no private access. A previously excluded legacy participant must accept a
+new invitation before a retained share code can register them.
+
+Take a consistent backup before upgrade. A downgrade to 0.1.2 ignores stored
+deadlines and can accept expired entries that have not been pruned. Avoid running
+an older Skill against upgraded live storage. Restore the matching pre-upgrade
+backup only through Host recovery after reviewing post-backup writes, or fix
+forward when those writes must be retained. Older invitation behavior before
+0.1.2 also carries private-access risks.
+
+## V1 import
 
 `migration.reconciliation_plan` consumes `event-manager-v1-export.1`, emitted by
 the Host's read-only exporter. It preserves every source record and original ID,

@@ -157,7 +157,11 @@ def test_migrated_exclusion_cannot_be_bypassed_by_a_retained_invitation_code():
                 await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code"})
             service = EventService(storage)
             event = await service.get("series-7")
-            await service.update({**event["config"], "eventId": event["id"], "revision": event["revision"], "invited": ["20", "30"]})
+            updated = await service.update({**event["config"], "eventId": event["id"],
+                                            "revision": event["revision"], "invited": ["20", "30"]})
+            with pytest.raises(ValueError, match="invitation"):
+                await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code"})
+            await service.respond_to_invitation(event["id"], "30", revision=updated["revision"], accept=True)
             await skill.handle(ctx, "join-code", {"code": "synthetic-fixture-code"})
             assert (await storage.get("occurrence.v2:series-7:2000000000"))["participants"] == ["10", "30"]
     asyncio.run(scenario())

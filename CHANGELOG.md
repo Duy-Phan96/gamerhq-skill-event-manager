@@ -1,9 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 — release candidate
+
+- Expire pending invitations after a configurable lifetime of 1–720 hours
+  (default 168). Migrate existing pending invitations with a durable grace
+  period, and preserve the existing v1 consent response states.
+- Revalidate expiry, membership capacity and roster state during acceptance.
+  Prevent stale organizer edits from reviving expired invitations. Previously
+  excluded legacy participants must accept a new invitation before joining
+  with a retained share code.
 
 - Guard scheduled lifecycle transitions against concurrent Event edits so an
   older scheduler tick cannot cancel a session after the organizer resumes it.
+- Probe the built wheel in Host CI regardless of its version.
 
 ## 0.1.2 — attendance planning candidate
 

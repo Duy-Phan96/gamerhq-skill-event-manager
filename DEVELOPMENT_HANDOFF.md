@@ -46,9 +46,19 @@ V1 import uses a read-only snapshot and a portable six-table transformation. Pre
 | Staging check still open | Evidence to capture |
 | --- | --- |
 | Attendance planning | Two weeks by default and four on request, scheduled sessions and per-session counts, atomic Save, Cancel without writes, persisted opt-outs after restart and subsequent auto-enrollment. |
-| Invitation consent | Accept and Decline with both DM availability states, inbox privacy, revocation, replay and capacity checks. Confirm the delivery behavior separately from the existing inbox. The current Skill stores pending invitee IDs without an expiry timestamp, so expiry needs a compatible domain policy and migration before it can be accepted. |
+| Invitation consent | Accept and Decline with both DM availability states, inbox privacy, revocation, replay and capacity checks. On 0.1.3, verify that an expired inbox entry disappears, a stale button cannot grant access, and reissuing requires fresh consent. Confirm delivery separately from the existing inbox. |
 | Permanent leave and authorization | Explicit confirmation and loss of private chat access, retained history, independent single-session opt-out, and denied stale, unauthorized or cross-guild interactions. |
 | Legacy navigation and cards | Reproduce stale status, raw resource references or old enrollment behavior with a mapped legacy event and compare with a new event. Verify mappings before any repair. |
 | Voice and reminders | Independently check occurrence-scoped voice opening and retirement. The Skill has at-most-once reminder reservations. End-to-end reminder dispatch and retry behavior require Host evidence. |
 
-0.1.2 is the verified staging prerelease. Production readiness requires the remaining acceptance, migration/recovery review and explicit rollout approval under the [release policy](RELEASE_POLICY.md). Future artifacts go through independent Skill CI and exact Host compatibility checks before Host-managed installation. The audited release's CI hardcodes the 0.1.2 wheel filename. [Skill #12](https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/12) removes that blocker for the next version bump.
+0.1.2 is the verified staging prerelease. Production readiness requires the remaining acceptance, migration/recovery review and explicit rollout approval under the [release policy](RELEASE_POLICY.md). Future artifacts go through independent Skill CI and exact Host compatibility checks before Host-managed installation.
+
+## 0.1.3 release candidate and Host handoff
+
+The baseline handoff [#10](https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/10), atomic scheduler fix [#11](https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/11) and version-independent release CI [#12](https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/12) are merged. Scheduler coverage includes a resume before transition and organizer edits, pause, deletion and a competing tick at the transaction boundary.
+
+The candidate retains Runtime API 1 and SDK `>=0.3,<0.4`, with published SDK 0.3.0 and Host commit `29ecf575f3d865b0f32a9d82adf1b06d7969cdc9` pinned in CI. The existing Host adapter can use the same v1 contract IDs and response states. Hosts must continue to verify guild membership, supply trusted actor identity, enforce organizer permissions and scope storage by guild. See [integration.json](integration.json) for the immutable pins.
+
+The Host can keep its current organizer and member flows. If it later exposes expiry controls, place the optional `invitationTtlHours` field under advanced event settings, validate the 1–720 range, preserve omission on older clients, and reload after a revision conflict before resubmitting. An unavailable invitation returns the existing `resolved` state. Refresh the inbox after a response and avoid presenting `resolved` as successful consent.
+
+For a future staging upgrade, capture a consistent pre-upgrade backup, include a pending legacy invite and a private event in the smoke fixture, then verify the grace deadline across a restart and the private channel membership before and after acceptance. Follow the [invitation migration and rollback policy](ARCHITECTURE.md#invitation-expiry-and-migration).

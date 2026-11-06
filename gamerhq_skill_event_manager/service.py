@@ -11,11 +11,13 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from skill_runtime import ManagementConflictError
-from .domain import EventConfig, member_ids
+from .domain import EventConfig, integer, member_ids
 
 ID = re.compile(r"^[a-zA-Z0-9-]{1,64}$")
 SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
 ATTENDANCE_WINDOWS = (14, 28)
+DEFAULT_INVITATION_TTL_HOURS = 168
+MAX_INVITATION_TTL_HOURS = 720
 
 
 class EventService:
@@ -68,7 +70,9 @@ class EventService:
         current = self.current_session(event, occurrences, now)
         session = {"startAt": current["startAt"], "registered": len(current["participants"]),
                    "capacity": event["config"]["maxPlayers"]} if current else None
-        return {**copy.deepcopy(event), "invited": sorted(set(event["invited"]) - set(event["members"])),
+        state = copy.deepcopy(event)
+        state.pop("invitationExpiresAt", None)
+        return {**state, "invited": self.pending_invitee_ids(event, now=now),
                 "active": event["status"] == "active", "nextSession": session, **preview}
 
     @staticmethod
@@ -80,7 +84,8 @@ class EventService:
                    key=lambda row: row["startAt"], default=None)
 
     def draft(self, payload):
-        config = {k: v for k, v in payload.items() if k not in ("eventId", "revision", "members", "invited", "requestId", "ownerId", "convertLegacySchedule")}
+        config = {k: v for k, v in payload.items() if k not in ("eventId", "revision", "members", "invited",
+                  "requestId", "ownerId", "convertLegacySchedule", "invitationTtlHours")}
         # Select-option values are strings in Management UI Schema V1.
         if isinstance(config.get("weekdays"), (list, tuple)):
             config["weekdays"] = [int(d) if isinstance(d, str) and d in "0123456" and len(d) == 1 else d for d in config["weekdays"]]
@@ -98,7 +103,11 @@ class EventService:
         owner = existing.get("ownerId") if existing else payload.get("ownerId")
         if owner:
             members = member_ids(sorted(set(members) | {owner}))
-        invited = sorted(set(ids(payload.get("invited", existing["invited"] if existing else []))) - set(members))
+        current_invitees = self.pending_invitee_ids(existing) if existing else []
+        invited = sorted(set(ids(payload.get("invited", current_invitees))) - set(members))
+        invitation_ttl = integer(
+            payload.get("invitationTtlHours", (existing or {}).get("invitationTtlHours", DEFAULT_INVITATION_TTL_HOURS)),
+            "Invitation expiry in hours", 1, MAX_INVITATION_TTL_HOURS)
         if existing and existing.get("legacyRecurrence") and any(config.to_dict()[key] != existing["config"][key]
                 for key in SCHEDULE_FIELDS):
             if payload.get("convertLegacySchedule") is not True:
@@ -114,7 +123,7 @@ class EventService:
         if existing and existing.get("legacyRecurrence") and payload.get("convertLegacySchedule") is not True:
             state = self.present(existing)
             preview.update({key: state[key] for key in ("firstOccurrence", "nextOccurrence", "upcomingOccurrences")})
-        return {"config": config.to_dict(), "members": members, "invited": invited,
+        return {"config": config.to_dict(), "members": members, "invited": invited, "invitationTtlHours": invitation_ttl,
                 **preview}
 
     async def create(self, payload, *, event_id=None):
@@ -122,11 +131,18 @@ class EventService:
         event_id = supplied_id or str(uuid.uuid4())
         existing = await self.storage.get(self.key(event_id)) if supplied_id is not None else None
         validated = await self.validate(payload, require_future=existing is None)
-        fingerprint = hashlib.sha256(json.dumps({key: validated[key] for key in ("config", "members", "invited")},
+        fingerprint_fields = {key: validated[key] for key in ("config", "members", "invited")}
+        invitation_ttl = validated["invitationTtlHours"]
+        if invitation_ttl != DEFAULT_INVITATION_TTL_HOURS:
+            fingerprint_fields["invitationTtlHours"] = invitation_ttl
+        fingerprint = hashlib.sha256(json.dumps(fingerprint_fields,
             sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        now = self.clock()
         event = {"id": event_id, "revision": 1, "status": "active", "config": validated["config"],
                  "members": validated["members"], "invited": validated["invited"],
-                 "resourceKey": f"event:{event_id}", "chat": None, "createdAt": self.clock(),
+                 "invitationTtlHours": invitation_ttl,
+                 "invitationExpiresAt": {user: now + invitation_ttl * 3600 for user in validated["invited"]},
+                 "resourceKey": f"event:{event_id}", "chat": None, "createdAt": now,
                  "independentFirst": True, "createFingerprint": fingerprint}
         if payload.get("ownerId") is not None:
             event["ownerId"] = member_ids([payload["ownerId"]])[0]
@@ -137,8 +153,8 @@ class EventService:
             raise ManagementConflictError("Event already exists.")
         return self.present(event)
 
-    async def update(self, payload):
-        before = await self.get(payload["eventId"])
+    async def update(self, payload, *, accepting_invitee=None):
+        before = await self.refresh_invitations(await self.get(payload["eventId"]))
         if before["status"] == "deleted":
             raise ValueError("Deleted events cannot be edited.")
         if type(payload.get("revision")) is not int or payload["revision"] != before["revision"]:
@@ -146,19 +162,22 @@ class EventService:
         roster_key = "roster.v2:" + before["id"]
         roster = await self.storage.get(roster_key)
         validated = await self.validate(payload)
+        invitation_ttl = validated["invitationTtlHours"]
+        prior_expiries = before.get("invitationExpiresAt", {})
+        expiry = self.clock() + invitation_ttl * 3600
         after = {**before, "revision": before["revision"] + 1,
-                 "config": validated["config"], "members": validated["members"], "invited": validated["invited"]}
+                 "config": validated["config"], "members": validated["members"], "invited": validated["invited"],
+                 "invitationTtlHours": invitation_ttl,
+                 "invitationExpiresAt": {user: prior_expiries.get(user, expiry) for user in validated["invited"]}}
         changed_schedule = payload.get("convertLegacySchedule") is True or any(
             after["config"][key] != before["config"][key] for key in SCHEDULE_FIELDS)
         if changed_schedule:
             after["independentFirst"] = True
         if payload.get("convertLegacySchedule") is True:
             after.pop("legacyRecurrence", None)
-        change = {"revision": before["revision"], "config": before["config"], "members": before["members"],
-                  "invited": before["invited"], "at": self.clock()}
         lock_key = "effect.v1:" + before["id"]
         checks = {self.key(before["id"]): before, lock_key: None, roster_key: roster}
-        writes = {self.key(before["id"]): after, f"change.v2:{before['id']}:{before['revision']}": change}
+        writes = {self.key(before["id"]): after, **self.change_record(before)}
         added = set(after["members"]) - set(before["members"])
         removed = set(before["members"]) - set(after["members"])
         if removed or before.get("revokedAccess"):
@@ -189,6 +208,8 @@ class EventService:
                 key = "occurrence.v2:" + row["id"]
                 checks[key] = row
                 writes[key] = {**updated, "revision": row["revision"] + 1}
+        if accepting_invitee is not None and accepting_invitee not in self.pending_invitee_ids(before):
+            raise ManagementConflictError("The invitation expired. Reopen your invitations.")
         if not await self.storage.transact(checks=checks, writes=writes):
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
@@ -372,8 +393,8 @@ class EventService:
         if event["status"] != "active" and not (event["status"] == "paused" and set(members) <= set(before["participants"])):
             raise ValueError("This event is currently paused. Ask the host to resume it.")
         excluded = {str(row["user_id"]) for row in before.get("legacyMembers", []) if row.get("status") == "excluded"}
-        if (set(members) - set(before["participants"]) - set(event["members"]) - set(event["invited"])) & excluded:
-            raise ValueError("A removed legacy participant requires a new explicit invitation before joining.")
+        if (set(members) - set(before["participants"]) - set(event["members"])) & excluded:
+            raise ValueError("A removed legacy participant must accept a new invitation before joining.")
         if members == before["participants"]:
             return before
         opt_out = (set(before.get("optOut", ())) | (set(before["participants"]) - set(members))) - set(members)
@@ -448,21 +469,66 @@ class EventService:
             raise ManagementConflictError("Attendance changed. Reopen My Attendance.")
         return {"updated": sum(key != roster_key for key in writes), "synchronizationPending": bool(writes)}
 
+    def change_record(self, event):
+        revision = event["revision"]
+        return {f"change.v2:{event['id']}:{revision}": {
+            "revision": revision, "config": event["config"], "members": event["members"],
+            "invited": event["invited"], "at": self.clock()}}
+
+    def pending_invitee_ids(self, event, *, now=None):
+        if event["status"] == "deleted":
+            return []
+        now = self.clock() if now is None else now
+        expiries = event.get("invitationExpiresAt", {})
+        return sorted(user for user in set(event["invited"]) - set(event["members"])
+                      if user not in expiries or now < expiries[user])
+
+    async def refresh_invitations(self, event):
+        if event["status"] == "deleted" or not event["invited"]:
+            return event
+        now = self.clock()
+        pending = self.pending_invitee_ids(event, now=now)
+        existing = event.get("invitationExpiresAt", {})
+        grace_expiry = now + event.get("invitationTtlHours", DEFAULT_INVITATION_TTL_HOURS) * 3600
+        expiries = {user: existing.get(user, grace_expiry) for user in pending}
+        if pending == event["invited"] and expiries == existing:
+            return event
+        key = self.key(event["id"])
+        after = {**event, "invited": pending, "invitationExpiresAt": expiries}
+        writes = {key: after}
+        if pending != event["invited"]:
+            after["revision"] += 1
+            writes.update(self.change_record(event))
+        if not await self.storage.transact(checks={key: event, "effect.v1:" + event["id"]: None}, writes=writes):
+            raise ManagementConflictError("Invitations changed. Reopen your invitations.")
+        return after
+
     async def pending_invitations(self, actor):
-        return [{"eventId": event["id"], "name": event["config"]["name"], "revision": event["revision"]}
-                for event in await self.list() if actor in event["invited"] and actor not in event["members"]]
+        invitations = []
+        async for key in self.keys("event.v2:"):
+            event = await self.storage.get(key)
+            if event and actor in self.pending_invitee_ids(event):
+                event = await self.refresh_invitations(event)
+                if actor in self.pending_invitee_ids(event):
+                    invitations.append({"eventId": event["id"], "name": event["config"]["name"],
+                                        "revision": event["revision"]})
+        return invitations
 
     async def respond_to_invitation(self, event_id, actor, *, revision, accept):
         if type(accept) is not bool:
             raise ValueError("Choose Accept or Decline.")
         event = await self.get(event_id)
-        if actor not in event["invited"] or actor in event["members"]:
+        if actor not in self.pending_invitee_ids(event):
+            return {"state": "resolved", "synchronizationPending": False}
+        event = await self.refresh_invitations(event)
+        if actor not in self.pending_invitee_ids(event):
             return {"state": "resolved", "synchronizationPending": False}
         if type(revision) is not int or revision != event["revision"]:
             raise ManagementConflictError("The invitation changed. Reopen your invitations.")
         await self.update({**event["config"], "eventId": event_id, "revision": revision,
             "members": event["members"] + ([actor] if accept else []),
-            "invited": [user for user in event["invited"] if user != actor]})
+            "invited": [user for user in self.pending_invitee_ids(event) if user != actor]},
+            accepting_invitee=actor if accept else None)
         return {"state": "accepted" if accept else "declined", "synchronizationPending": accept}
 
     async def attendance_action(self, event_id, actor, action, *, start_at=None, revision=None):
@@ -485,8 +551,7 @@ class EventService:
             if actor not in event["members"]:
                 return "You're not an event member."
             await self.update({**event["config"], "eventId": event_id, "revision": event["revision"],
-                               "members": [member for member in event["members"] if member != actor],
-                               "invited": [member for member in event["invited"] if member != actor]})
+                               "members": [member for member in event["members"] if member != actor]})
             return "You left the event and its future sessions."
         if action not in ("join", "leave"):
             raise ValueError("Unknown attendance action.")
