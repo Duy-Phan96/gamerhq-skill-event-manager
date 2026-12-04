@@ -34,7 +34,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: 312a2ab4c4380bf79da2614d2441b6e4515da21a
+      HOST_COMMIT: cf7e615d584f8f122fcceea41347f030a8f6475f
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,7 +44,8 @@ jobs:
         with:
           name: event-manager-3.12
           path: private-dist
-      - name: Download and install the checksum-pinned released SDK
+      - name: Download the checksum-pinned released SDK for tag publication
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           python - <<'PY'
@@ -54,7 +55,6 @@ jobs:
               if line.startswith('gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/'))
           subprocess.run([sys.executable, '-m', 'pip', 'download', '--no-deps', '--dest', '/tmp/integration-sdk', requirement], check=True)
           PY
-          python -m pip install --no-deps /tmp/integration-sdk/*.whl
       - name: Prepare exact public Host and actual built Skill wheel
         shell: bash
         run: |
@@ -63,6 +63,15 @@ jobs:
           git -C public-host checkout --detach "$HOST_COMMIT"
           test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
           python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
+          sdk_version=$(python -c "import tomllib; print(tomllib.load(open('public-host/pyproject.toml','rb'))['project']['version'])")
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            python -m pip wheel ./public-host --no-deps --wheel-dir /tmp/integration-sdk
+          fi
+          sdk_wheel="/tmp/integration-sdk/gamerhq_skill_sdk-${sdk_version}-py3-none-any.whl"
+          test -f "$sdk_wheel"
+          python -m pip install --no-deps --force-reinstall "$sdk_wheel"
+          echo "SDK_VERSION=$sdk_version" >> "$GITHUB_ENV"
+          echo "SDK_WHEEL=$sdk_wheel" >> "$GITHUB_ENV"
           python -m pip install --no-deps private-dist/*.whl
           python -m pip check
           python - <<'PY'
@@ -87,7 +96,7 @@ jobs:
           docker build --iidfile /tmp/integration-image --tag gamerhq-private-ci-base .
           umask 077
           python -m tools.skill_stage_smoke --base-image "$(cat /tmp/integration-image)" \
-            --sdk-wheel /tmp/integration-sdk/gamerhq_skill_sdk-0.3.0-py3-none-any.whl \
+            --sdk-version "$SDK_VERSION" --sdk-wheel "$SDK_WHEEL" \
             --candidate-wheel ../private-dist/*.whl \
             --candidate-release ../private-dist/candidate.json --evidence-file ../private-dist/host-integration.json
       - uses: actions/upload-artifact@v4
