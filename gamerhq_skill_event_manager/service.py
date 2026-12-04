@@ -291,6 +291,19 @@ class EventService:
                     if await resources.retire_voice(key="voice:" + row["id"]):
                         await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
                             writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
+            if event["status"] == "deleted" and event.get("deletionReason") == "empty_event":
+                if event.get("areaRetired"):
+                    return event
+                retire = getattr(resources, "retire_area", None)
+                if not callable(retire):
+                    raise ValueError("Host managed event-area retirement is unavailable; synchronization pending.")
+                if not await retire(key=event["resourceKey"]):
+                    raise ValueError("Event area retirement requires Host review.")
+                after = {**event, "chat": None, "areaRetired": True}
+                if not await self.storage.transact(checks={self.key(event_id): event, lock_key: token},
+                                                   writes={self.key(event_id): after}):
+                    raise ManagementConflictError("Event changed during area retirement.")
+                return after
             if event["status"] == "deleted" and not event.get("chat"):
                 return event
             occurrences = await self.occurrences(event_id)
