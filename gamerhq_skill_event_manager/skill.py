@@ -286,6 +286,7 @@ class EventManagerSkill:
             if target is not None:
                 await service.transition(event["id"], occurrence["startAt"], target,
                                          revision=occurrence["revision"], event_revision=event["revision"])
+        await service.expire_finished_once(event["id"])
         if resources is not None:
             await service.reconcile(event["id"], resources)
 
