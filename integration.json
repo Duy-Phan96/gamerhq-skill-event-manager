@@ -151,7 +151,7 @@
     "trackingIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/15",
     "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/16",
     "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/388",
-    "candidateHostCommit": "312a2ab4c4380bf79da2614d2441b6e4515da21a",
+    "candidateHostCommit": "cf7e615d584f8f122fcceea41347f030a8f6475f",
     "previousSkillCI": {
       "commit": "4cae612012ca72c61b826199829f14782fd92b9c",
       "run": 47403633617,
@@ -163,9 +163,19 @@
       "run": 47402853604,
       "status": "PASS"
     },
-    "status": "EXACT_COMBINED_CANDIDATE_CI_PENDING",
-    "sdkCompatibilityNote": "CI tests existing released SDK 0.3.0 against exact candidate Host source with optional new retirement operation. Review and version the public SDK extension and pin released bytes before staging.",
+    "status": "VERSIONED_CANDIDATE_CI_PENDING",
+    "sdkCompatibilityNote": "Portable CI retains the published 0.3.0 SDK pin until 0.3.1 publication. Combined PR CI builds 0.3.1 from exact Host candidate source; tag publication instead requires a checksum-pinned published SDK matching Host metadata. Release requires immutable published bytes, not the candidate build.",
     "productionApproved": false,
-    "liveAcceptanceComplete": false
+    "liveAcceptanceComplete": false,
+    "skillVersion": "0.1.4",
+    "sdkCandidateVersion": "0.3.1",
+    "combinedPreviousCI": {
+      "skillCommit": "e127b4f13389f173b45cec3c274b5dba307b12fb",
+      "hostCommit": "312a2ab4c4380bf79da2614d2441b6e4515da21a",
+      "run": 47405471757,
+      "portableTests": 78,
+      "hostTests": 69,
+      "status": "PASS"
+    }
   }
 }
