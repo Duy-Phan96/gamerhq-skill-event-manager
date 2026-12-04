@@ -94,3 +94,31 @@ def test_only_host_leaves_with_pending_invitation():
         ended = await service.get(event["id"])
         assert ended["status"] == "deleted" and not ended["invited"]
     run(scenario)
+
+
+def test_empty_area_retirement_is_retryable_and_never_recreated():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import pytest
+
+    async def scenario():
+        service = service_for(Storage())
+        event = await service.create({**once(), "ownerId": "100"})
+        event_id = event["id"]
+        resources = SimpleNamespace(
+            ensure_area=AsyncMock(return_value={"channelId": "10", "messageId": "20"}),
+            retire_area=AsyncMock(side_effect=[TimeoutError("Uncertain remote result"), True]),
+        )
+        await service.reconcile(event_id, resources)
+        await service.attendance_action(event_id, "100", "leave")
+        with pytest.raises(ValueError, match="retirement is unavailable"):
+            await service.reconcile(event_id, SimpleNamespace())
+        with pytest.raises(TimeoutError):
+            await service.reconcile(event_id, resources)
+        assert not (await service.get(event_id)).get("areaRetired")
+        ended = await service.reconcile(event_id, resources)
+        assert ended["areaRetired"] and ended["chat"] is None
+        await service.reconcile(event_id, resources)
+        assert resources.retire_area.await_count == 2
+        resources.ensure_area.assert_awaited_once()
+    run(scenario)
