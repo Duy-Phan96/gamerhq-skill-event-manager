@@ -18,6 +18,7 @@ SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
 ATTENDANCE_WINDOWS = (14, 28)
 DEFAULT_INVITATION_TTL_HOURS = 168
 MAX_INVITATION_TTL_HOURS = 720
+COMPLETED_EVENT_RETENTION_SECONDS = 3 * 86400
 
 
 class EventService:
@@ -276,6 +277,40 @@ class EventService:
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
 
+    async def expire_finished_once(self, event_id):
+        """Close a one-time event 72 hours after its scheduled end; keep history."""
+        event = await self.get(event_id)
+        config = EventConfig.parse(event["config"])
+        if event["status"] == "deleted" or config.kind != "once":
+            return event
+        roster_key = "roster.v2:" + event_id
+        roster = await self.storage.get(roster_key)
+        rows = await self.occurrences(event_id)
+        # Match the saved schedule, excluding replaced/cancelled former dates.
+        stamp = config.first_instant()
+        if event.get("legacyRecurrence"):
+            stamp += int(event["legacyRecurrence"]["firstStartAt"]) % 60
+        relevant = [row for row in rows if row["startAt"] == stamp
+                    and row.get("cancellationReason") != "schedule_changed"]
+        end = stamp + config.durationMinutes * 60
+        if relevant:
+            end = max(row["startAt"] + row.get("configSnapshot", event["config"])["durationMinutes"] * 60
+                      for row in relevant)
+        if self.clock() < end + COMPLETED_EVENT_RETENTION_SECONDS:
+            return event
+        # The lifecycle scheduler transitions overdue rows first. Never retire
+        # an area while an occurrence is still in an open lifecycle state.
+        if any(row["status"] in ("scheduled", "active") for row in rows):
+            return event
+        after = {**event, "status": "deleted", "deletionReason": "retention_expired",
+                 "revision": event["revision"] + 1, "invited": [], "invitationExpiresAt": {}}
+        checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
+        checks.update({"occurrence.v2:" + row["id"]: row for row in rows})
+        if not await self.storage.transact(checks=checks,
+                writes={self.key(event_id): after, **self.change_record(event)}):
+            raise ManagementConflictError("Event changed before scheduled cleanup; retry.")
+        return after
+
     async def reconcile(self, event_id, resources):
         await self.materialize(event_id)
         event = await self.get(event_id)
@@ -291,7 +326,7 @@ class EventService:
                     if await resources.retire_voice(key="voice:" + row["id"]):
                         await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
                             writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
-            if event["status"] == "deleted" and event.get("deletionReason") == "empty_event":
+            if event["status"] == "deleted" and event.get("deletionReason") in ("empty_event", "retention_expired"):
                 if event.get("areaRetired"):
                     return event
                 retire = getattr(resources, "retire_area", None)
