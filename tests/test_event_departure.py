@@ -122,3 +122,44 @@ def test_empty_area_retirement_is_retryable_and_never_recreated():
         assert resources.retire_area.await_count == 2
         resources.ensure_area.assert_awaited_once()
     run(scenario)
+
+
+def test_finished_once_is_retired_at_72_hours_but_recurring_series_survives():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from gamerhq_skill_event_manager import create_skill
+    from gamerhq_skill_event_manager.service import COMPLETED_EVENT_RETENTION_SECONDS
+
+    async def scenario():
+        storage = Storage()
+        now = [timestamp("2030-01-06T00:00")]
+        service = EventService(storage, clock=lambda: now[0])
+        skill = create_skill()
+        event = await service.create({**once(), "ownerId": "100"})
+        recurring = await service.create({**config().to_dict(), "ownerId": "200"})
+        event_id = event["id"]
+        resources = SimpleNamespace(
+            ensure_area=AsyncMock(return_value={"channelId": "10", "messageId": "20"}),
+            retire_area=AsyncMock(return_value=True),
+        )
+        await service.reconcile(event_id, resources)
+        row = (await service.occurrences(event_id))[0]
+        now[0] = row["startAt"]
+        await skill.tick_event(service, await service.get(event_id), resources)
+        now[0] = row["startAt"] + event["config"]["durationMinutes"] * 60
+        await skill.tick_event(service, await service.get(event_id), resources)
+        assert (await service.occurrences(event_id))[0]["status"] == "completed"
+        now[0] += COMPLETED_EVENT_RETENTION_SECONDS - 1
+        await skill.tick_event(service, await service.get(event_id), resources)
+        assert (await service.get(event_id))["status"] == "active"
+        resources.retire_area.assert_not_awaited()
+        now[0] += 1
+        await skill.tick_event(service, await service.get(event_id), resources)
+        ended = await service.get(event_id)
+        assert ended["status"] == "deleted" and ended["deletionReason"] == "retention_expired"
+        assert ended["areaRetired"]
+        assert (await service.history(event_id))["occurrences"][0]["status"] == "completed"
+        await skill.tick_event(service, ended, resources)
+        resources.retire_area.assert_awaited_once_with(key=event["resourceKey"])
+        assert (await service.expire_finished_once(recurring["id"]))["status"] == "active"
+    run(scenario)
