@@ -163,3 +163,20 @@ def test_finished_once_is_retired_at_72_hours_but_recurring_series_survives():
         resources.retire_area.assert_awaited_once_with(key=event["resourceKey"])
         assert (await service.expire_finished_once(recurring["id"]))["status"] == "active"
     run(scenario)
+
+
+def test_future_unmaterialized_event_can_be_left_and_stale_card_is_rejected():
+    import pytest
+    from skill_runtime import ManagementConflictError
+
+    async def scenario():
+        service = service_for(Storage())
+        event = await service.create({**once(startDate="2030-06-07"), "ownerId": "100"})
+        event_id = event["id"]
+        assert await service.materialize(event_id) == []
+        with pytest.raises(ManagementConflictError):
+            await service.attendance_action(event_id, "100", "leave", start_at=1)
+        assert (await service.get(event_id))["ownerId"] == "100"
+        await service.attendance_action(event_id, "100", "leave")
+        assert (await service.get(event_id))["status"] == "deleted"
+    run(scenario)
