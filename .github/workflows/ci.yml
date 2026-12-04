@@ -34,7 +34,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: 29ecf575f3d865b0f32a9d82adf1b06d7969cdc9
+      HOST_COMMIT: 312a2ab4c4380bf79da2614d2441b6e4515da21a
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -78,7 +78,7 @@ jobs:
         working-directory: public-host
         run: |
           python -c "from importlib.metadata import distribution; assert distribution('gamerhq-skill-event-manager').version"
-          python -m pytest -q tests/test_event_skill_end_to_end.py tests/test_event_skill_discord.py tests/test_event_authority_cutover.py tests/test_skill_managed_resources.py
+          python -m pytest -q tests/test_event_skill_end_to_end.py tests/test_event_skill_discord.py tests/test_event_authority_cutover.py tests/test_skill_managed_resources.py tests/test_my_event_channels.py tests/test_public_event_cards.py
       - name: Build and probe real Event Manager image without a Gateway
         working-directory: public-host
         shell: bash
