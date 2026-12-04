@@ -79,9 +79,22 @@
     "hostCandidate": "29ecf575f3d865b0f32a9d82adf1b06d7969cdc9",
     "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/219",
     "webPR": "https://github.com/Duy-Phan96/gamerhq-web/pull/69",
-    "memberContracts": ["my-events.v1", "attendance-plan.v1", "attendance-save.v1", "invitations.v1", "invite-response.v1", "leave-membership.v1"],
-    "prePromotionBaseline": {"host": "17858f47480e914956dd241b9f37a328b4c6ac2b", "skill": "0.1.1"},
-    "deployedBaseline": {"host": "29ecf575f3d865b0f32a9d82adf1b06d7969cdc9", "skill": "0.1.2"},
+    "memberContracts": [
+      "my-events.v1",
+      "attendance-plan.v1",
+      "attendance-save.v1",
+      "invitations.v1",
+      "invite-response.v1",
+      "leave-membership.v1"
+    ],
+    "prePromotionBaseline": {
+      "host": "17858f47480e914956dd241b9f37a328b4c6ac2b",
+      "skill": "0.1.1"
+    },
+    "deployedBaseline": {
+      "host": "29ecf575f3d865b0f32a9d82adf1b06d7969cdc9",
+      "skill": "0.1.2"
+    },
     "skillReleaseCommit": "41a7d968852453d815a52f2f03e4ccac7e93eff9",
     "skillWheelSha256": "84121ae4e48c151ec9060faec70e1d262b3c961629c8cdaa535afcba96788465",
     "skillReleaseCI": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/actions/runs/42060556456",
@@ -91,7 +104,12 @@
     "gatewayHealthRun": 42091539603,
     "postRestartSmokeRun": 42091601252,
     "liveAcceptanceComplete": false,
-    "releaseOrder": ["approved immutable Host candidate", "reviewed Skill wheel", "post-restart smoke", "manual owner acceptance"],
+    "releaseOrder": [
+      "approved immutable Host candidate",
+      "reviewed Skill wheel",
+      "post-restart smoke",
+      "manual owner acceptance"
+    ],
     "productionApproved": false
   },
   "invitationExpiryCandidate": {
@@ -128,5 +146,26 @@
     "publicContractsChanged": false,
     "liveAcceptanceComplete": false,
     "status": "OFFLINE_HOST_COMPATIBILITY_CANDIDATE"
+  },
+  "departureCandidate": {
+    "trackingIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/15",
+    "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/16",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/388",
+    "candidateHostCommit": "312a2ab4c4380bf79da2614d2441b6e4515da21a",
+    "previousSkillCI": {
+      "commit": "4cae612012ca72c61b826199829f14782fd92b9c",
+      "run": 47403633617,
+      "status": "PASS",
+      "hostPin": "29ecf575f3d865b0f32a9d82adf1b06d7969cdc9"
+    },
+    "previousHostCI": {
+      "commit": "f2d7bfb87c978d5827d9ec48189b7bc2aee14e99",
+      "run": 47402853604,
+      "status": "PASS"
+    },
+    "status": "EXACT_COMBINED_CANDIDATE_CI_PENDING",
+    "sdkCompatibilityNote": "CI tests existing released SDK 0.3.0 against exact candidate Host source with optional new retirement operation. Review and version the public SDK extension and pin released bytes before staging.",
+    "productionApproved": false,
+    "liveAcceptanceComplete": false
   }
 }
