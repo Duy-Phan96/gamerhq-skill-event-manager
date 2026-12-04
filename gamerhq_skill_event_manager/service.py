@@ -631,7 +631,7 @@ class EventService:
             accepting_invitee=actor if accept else None)
         return {"state": "accepted" if accept else "declined", "synchronizationPending": accept}
 
-    async def leave_event(self, event, actor, *, revision=None):
+    async def leave_event(self, event, actor, *, revision=None, start_at=None):
         event_id = event["id"]
         if revision is not None and (type(revision) is not int or revision != event["revision"]):
             raise ManagementConflictError("Membership changed. Reopen event controls.")
@@ -649,8 +649,11 @@ class EventService:
                               - set(event.get("revokedAccess", ())))
         if actor not in eligible:
             return "You're not an event member."
-        if event["config"]["kind"] == "once" and not open_rows:
-            raise ValueError("There is no upcoming session for this event.")
+        if event["config"]["kind"] == "once":
+            if start_at is not None and not any(row["startAt"] == start_at for row in open_rows):
+                raise ManagementConflictError("This session changed. Reopen event controls.")
+            if not open_rows and EventConfig.parse(event["config"]).first_instant() <= now:
+                raise ValueError("There is no upcoming session for this event.")
         remaining = eligible - {actor}
         order = self.enrollment_order(event, remaining)
         members.discard(actor)
@@ -706,7 +709,7 @@ class EventService:
             raise ValueError("This event has ended.")
         if action == "leave-series" or (action == "leave" and event["config"]["kind"] == "once"):
             await self.materialize(event_id)
-            return await self.leave_event(await self.get(event_id), actor, revision=revision)
+            return await self.leave_event(await self.get(event_id), actor, revision=revision, start_at=start_at)
         if action not in ("join", "leave"):
             raise ValueError("Unknown attendance action.")
         if action == "join" and event["status"] == "paused":
