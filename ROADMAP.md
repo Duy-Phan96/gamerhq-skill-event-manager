@@ -29,3 +29,7 @@ invitation/reminder DM dispatch is not claimed as implemented.
 
 Owner approval is required for final production rollout and destructive/high-
 impact actions.
+
+## Launch blocker #15 — Event departure
+
+The candidate tracks enrollment order, separates one-time full departure from recurring session opt-out, transfers ownership atomically, and tombstones empty events. This does not yet remove Discord text resources: current reconciliation retains/closes the managed area. Host-owned cleanup and live effective-permission acceptance must follow before release. Legacy enrollment chronology is unknown and uses deterministic ID fallback. Do not mark the blocker complete on domain tests alone.
