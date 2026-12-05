@@ -151,7 +151,7 @@
     "trackingIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/15",
     "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/16",
     "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/388",
-    "candidateHostCommit": "cf7e615d584f8f122fcceea41347f030a8f6475f",
+    "candidateHostCommit": "00d1fd30141b7bd8f1fe52d33d4ac8ac4000ef67",
     "previousSkillCI": {
       "commit": "4cae612012ca72c61b826199829f14782fd92b9c",
       "run": 47403633617,
@@ -163,12 +163,12 @@
       "run": 47402853604,
       "status": "PASS"
     },
-    "status": "VERSIONED_CANDIDATE_CI_PENDING",
-    "sdkCompatibilityNote": "Portable CI retains the published 0.3.0 SDK pin until 0.3.1 publication. Combined PR CI builds 0.3.1 from exact Host candidate source; tag publication instead requires a checksum-pinned published SDK matching Host metadata. Release requires immutable published bytes, not the candidate build.",
+    "status": "PUBLISHED_SDK_PIN_EXACT_COMBINED_CI_PENDING",
+    "sdkCompatibilityNote": "Portable and Host integration CI use the same published checksum-pinned SDK 0.3.2 wheel on PRs and tag pushes. Older SDK adapters retain portable domain compatibility without optional retirement capability. No source-built SDK substitution.",
     "productionApproved": false,
     "liveAcceptanceComplete": false,
     "skillVersion": "0.1.4",
-    "sdkCandidateVersion": "0.3.1",
+    "sdkCandidateVersion": "0.3.2",
     "combinedPreviousCI": {
       "skillCommit": "e127b4f13389f173b45cec3c274b5dba307b12fb",
       "hostCommit": "312a2ab4c4380bf79da2614d2441b6e4515da21a",
@@ -176,6 +176,24 @@
       "portableTests": 78,
       "hostTests": 69,
       "status": "PASS"
+    },
+    "previousCombinedVerified": {
+      "skillCommit": "62ef47909a3743f981b27601b6b16f4c54f08242",
+      "hostCommit": "cf7e615d584f8f122fcceea41347f030a8f6475f",
+      "run": 47406202419,
+      "status": "PASS",
+      "hostTests": 69
+    },
+    "publishedSdkRelease": {
+      "repository": "Duy-Phan96/GamerHQ",
+      "distribution": "gamerhq-skill-sdk",
+      "version": "0.3.2",
+      "tag": "skill-sdk-v0.3.2",
+      "reviewedCommit": "00d1fd30141b7bd8f1fe52d33d4ac8ac4000ef67",
+      "sha256": "afd992d56d81eccea2db35ea2fd3e7650842e0c13ce1b3999b2e2e2f235f2f9f",
+      "sourceReviewed": true,
+      "allowPrerelease": true,
+      "releaseCI": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/47507685602"
     }
   }
 }
