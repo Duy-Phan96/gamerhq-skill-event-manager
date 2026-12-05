@@ -10,7 +10,7 @@
 - Expire finished one-time events after 72 hours; retain occurrence history and
   preserve recurring series. Reject stale session controls.
 - Requires the compatible reviewed Host adapter for complete resource cleanup.
-  SDK 0.3.1 documents the optional retirement extension; old SDK 0.3.0 remains
+  SDK 0.3.2 documents the optional retirement extension; old SDK 0.3.0 remains
   covered for portable domain compatibility. Release CI must use published
   checksum-pinned SDK bytes, not a locally built candidate.
 
