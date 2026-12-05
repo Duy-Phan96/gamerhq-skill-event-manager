@@ -37,7 +37,7 @@ Discord acceptance and production rollout approval are still pending.
 Follow [progressive enhancement](PROGRESSIVE_ENHANCEMENT.md): preserve working
 behavior and established UX, extend incrementally, and regression-test existing flows.
 
-Install the reviewed SDK 0.3.0 preview wheel pinned by SHA256 in
+Install the reviewed SDK 0.3.2 preview wheel pinned by SHA256 in
 `requirements-ci.txt`. Portable tests consume that published SDK. The private
 Host integration job keeps the released SDK installed and uses those same
 published bytes in its container probe against the exact accepted Host source.

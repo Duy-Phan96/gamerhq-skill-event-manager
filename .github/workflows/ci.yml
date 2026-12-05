@@ -34,7 +34,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: 29ecf575f3d865b0f32a9d82adf1b06d7969cdc9
+      HOST_COMMIT: 00d1fd30141b7bd8f1fe52d33d4ac8ac4000ef67
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,7 +44,7 @@ jobs:
         with:
           name: event-manager-3.12
           path: private-dist
-      - name: Download and install the checksum-pinned released SDK
+      - name: Download the checksum-pinned released SDK for every integration run
         shell: bash
         run: |
           python - <<'PY'
@@ -54,7 +54,6 @@ jobs:
               if line.startswith('gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/'))
           subprocess.run([sys.executable, '-m', 'pip', 'download', '--no-deps', '--dest', '/tmp/integration-sdk', requirement], check=True)
           PY
-          python -m pip install --no-deps /tmp/integration-sdk/*.whl
       - name: Prepare exact public Host and actual built Skill wheel
         shell: bash
         run: |
@@ -63,6 +62,13 @@ jobs:
           git -C public-host checkout --detach "$HOST_COMMIT"
           test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
           python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
+          sdk_version=$(python -c "import tomllib; print(tomllib.load(open('public-host/pyproject.toml','rb'))['project']['version'])")
+          sdk_wheel="/tmp/integration-sdk/gamerhq_skill_sdk-${sdk_version}-py3-none-any.whl"
+          test -f "$sdk_wheel"
+          test "$sdk_version" = '0.3.2'
+          python -m pip install --no-deps --force-reinstall "$sdk_wheel"
+          echo "SDK_VERSION=$sdk_version" >> "$GITHUB_ENV"
+          echo "SDK_WHEEL=$sdk_wheel" >> "$GITHUB_ENV"
           python -m pip install --no-deps private-dist/*.whl
           python -m pip check
           python - <<'PY'
@@ -78,7 +84,7 @@ jobs:
         working-directory: public-host
         run: |
           python -c "from importlib.metadata import distribution; assert distribution('gamerhq-skill-event-manager').version"
-          python -m pytest -q tests/test_event_skill_end_to_end.py tests/test_event_skill_discord.py tests/test_event_authority_cutover.py tests/test_skill_managed_resources.py
+          python -m pytest -q tests/test_event_skill_end_to_end.py tests/test_event_skill_discord.py tests/test_event_authority_cutover.py tests/test_skill_managed_resources.py tests/test_my_event_channels.py tests/test_public_event_cards.py
       - name: Build and probe real Event Manager image without a Gateway
         working-directory: public-host
         shell: bash
@@ -87,7 +93,7 @@ jobs:
           docker build --iidfile /tmp/integration-image --tag gamerhq-private-ci-base .
           umask 077
           python -m tools.skill_stage_smoke --base-image "$(cat /tmp/integration-image)" \
-            --sdk-wheel /tmp/integration-sdk/gamerhq_skill_sdk-0.3.0-py3-none-any.whl \
+            --sdk-version "$SDK_VERSION" --sdk-wheel "$SDK_WHEEL" \
             --candidate-wheel ../private-dist/*.whl \
             --candidate-release ../private-dist/candidate.json --evidence-file ../private-dist/host-integration.json
       - uses: actions/upload-artifact@v4

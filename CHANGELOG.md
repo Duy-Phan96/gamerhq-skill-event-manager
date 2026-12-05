@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.4 — departure and lifecycle candidate
+
+- Persist enrollment order and transfer hosting atomically on full departure.
+- One-time Leave removes participation and membership; recurring session opt-out
+  remains distinct from full departure. Empty events stop immediately.
+- Retire verified native Event Manager areas through the optional Host retirement
+  port; missing or uncertain retirement remains a retryable synchronization issue.
+- Expire finished one-time events after 72 hours; retain occurrence history and
+  preserve recurring series. Reject stale session controls.
+- Requires the compatible reviewed Host adapter for complete resource cleanup.
+  SDK 0.3.2 documents the optional retirement extension; old SDK 0.3.0 remains
+  covered for portable domain compatibility. Release CI must use published
+  checksum-pinned SDK bytes, not a locally built candidate.
+
 ## 0.1.3 — release candidate
 
 - Expire pending invitations after a configurable lifetime of 1–720 hours

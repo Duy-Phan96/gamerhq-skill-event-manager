@@ -18,6 +18,7 @@ SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
 ATTENDANCE_WINDOWS = (14, 28)
 DEFAULT_INVITATION_TTL_HOURS = 168
 MAX_INVITATION_TTL_HOURS = 720
+COMPLETED_EVENT_RETENTION_SECONDS = 3 * 86400
 
 
 class EventService:
@@ -135,6 +136,18 @@ class EventService:
         return hashlib.sha256(json.dumps(fingerprint_fields,
             sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+    @staticmethod
+    def enrollment_order(event, eligible, additions=()):
+        """Keep known chronological order; legacy unknown order falls back to IDs."""
+        eligible = set(eligible)
+        previous = event.get("enrollmentOrder", ())
+        return list(dict.fromkeys(user for user in
+            [*previous, *additions, *sorted(eligible)] if user in eligible))
+
+    @staticmethod
+    def supplied_order(value):
+        return [part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value
+
     async def create(self, payload, *, event_id=None, legacy_retry_payload=None):
         supplied_id = event_id or payload.get("requestId")
         event_id = supplied_id or str(uuid.uuid4())
@@ -151,9 +164,12 @@ class EventService:
                  "independentFirst": True, "createFingerprint": fingerprint}
         if payload.get("ownerId") is not None:
             event["ownerId"] = member_ids([payload["ownerId"]])[0]
+            event["createdBy"] = event["ownerId"]
+        order = ([event["ownerId"]] if event.get("ownerId") else []) + list(self.supplied_order(payload.get("members", [])))
+        event["enrollmentOrder"] = self.enrollment_order(event, event["members"], order)
         if existing or not await self.storage.compare_and_set(self.key(event_id), None, event):
             existing = existing or await self.get(event_id)
-            if supplied_id is not None and existing.get("ownerId") == event.get("ownerId"):
+            if supplied_id is not None and existing.get("createdBy", existing.get("ownerId")) == event.get("createdBy", event.get("ownerId")):
                 stored_fingerprint = existing.get("createFingerprint")
                 if stored_fingerprint == fingerprint:
                     return self.present(existing)
@@ -197,6 +213,13 @@ class EventService:
         writes = {self.key(before["id"]): after, **self.change_record(before)}
         added = set(after["members"]) - set(before["members"])
         removed = set(before["members"]) - set(after["members"])
+        prior_eligible = set(before["members"]) | set(before.get("enrollmentOrder", ()))
+        prior_eligible.update(user for row in await self.occurrences(before["id"])
+                              if row["status"] in ("scheduled", "active") for user in row["participants"])
+        prior_order = self.enrollment_order(before, prior_eligible)
+        after["enrollmentOrder"] = self.enrollment_order({"enrollmentOrder": prior_order},
+            (prior_eligible - removed) | set(after["members"]),
+            self.supplied_order(payload.get("members", after["members"])))
         if removed or before.get("revokedAccess"):
             after["revokedAccess"] = sorted((set(before.get("revokedAccess", ())) | removed) - set(after["members"]))
         if added or removed or changed_schedule:
@@ -254,6 +277,40 @@ class EventService:
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
 
+    async def expire_finished_once(self, event_id):
+        """Close a one-time event 72 hours after its scheduled end; keep history."""
+        event = await self.get(event_id)
+        config = EventConfig.parse(event["config"])
+        if event["status"] == "deleted" or config.kind != "once":
+            return event
+        roster_key = "roster.v2:" + event_id
+        roster = await self.storage.get(roster_key)
+        rows = await self.occurrences(event_id)
+        # Match the saved schedule, excluding replaced/cancelled former dates.
+        stamp = config.first_instant()
+        if event.get("legacyRecurrence"):
+            stamp += int(event["legacyRecurrence"]["firstStartAt"]) % 60
+        relevant = [row for row in rows if row["startAt"] == stamp
+                    and row.get("cancellationReason") != "schedule_changed"]
+        end = stamp + config.durationMinutes * 60
+        if relevant:
+            end = max(row["startAt"] + row.get("configSnapshot", event["config"])["durationMinutes"] * 60
+                      for row in relevant)
+        if self.clock() < end + COMPLETED_EVENT_RETENTION_SECONDS:
+            return event
+        # The lifecycle scheduler transitions overdue rows first. Never retire
+        # an area while an occurrence is still in an open lifecycle state.
+        if any(row["status"] in ("scheduled", "active") for row in rows):
+            return event
+        after = {**event, "status": "deleted", "deletionReason": "retention_expired",
+                 "revision": event["revision"] + 1, "invited": [], "invitationExpiresAt": {}}
+        checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
+        checks.update({"occurrence.v2:" + row["id"]: row for row in rows})
+        if not await self.storage.transact(checks=checks,
+                writes={self.key(event_id): after, **self.change_record(event)}):
+            raise ManagementConflictError("Event changed before scheduled cleanup; retry.")
+        return after
+
     async def reconcile(self, event_id, resources):
         await self.materialize(event_id)
         event = await self.get(event_id)
@@ -269,6 +326,19 @@ class EventService:
                     if await resources.retire_voice(key="voice:" + row["id"]):
                         await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
                             writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
+            if event["status"] == "deleted" and event.get("deletionReason") in ("empty_event", "retention_expired"):
+                if event.get("areaRetired"):
+                    return event
+                retire = getattr(resources, "retire_area", None)
+                if not callable(retire):
+                    raise ValueError("Host managed event-area retirement is unavailable; synchronization pending.")
+                if not await retire(key=event["resourceKey"]):
+                    raise ValueError("Event area retirement requires Host review.")
+                after = {**event, "chat": None, "areaRetired": True}
+                if not await self.storage.transact(checks={self.key(event_id): event, lock_key: token},
+                                                   writes={self.key(event_id): after}):
+                    raise ManagementConflictError("Event changed during area retirement.")
+                return after
             if event["status"] == "deleted" and not event.get("chat"):
                 return event
             occurrences = await self.occurrences(event_id)
@@ -417,7 +487,7 @@ class EventService:
         opt_out = (set(before.get("optOut", ())) | (set(before["participants"]) - set(members))) - set(members)
         return {**before, "participants": members, "optOut": sorted(opt_out), "revision": revision + 1}
 
-    async def participate(self, event_id, start_at, members, *, revision, expected_event=None):
+    async def participate(self, event_id, start_at, members, *, revision, expected_event=None, restore_actor=None):
         event = await self.get(event_id)
         if expected_event is not None and event != expected_event:
             raise ManagementConflictError("The event changed. Try again.")
@@ -428,8 +498,21 @@ class EventService:
         after = self.revise_participation(event, before, members, revision)
         if after == before:
             return before
+        writes = {key: after, roster_key: {"revision": str(uuid.uuid4())}}
+        added = set(after["participants"]) - set(before["participants"])
+        if added:
+            known = set(event["members"]) | set(event.get("enrollmentOrder", ()))
+            known.update(user for row in await self.occurrences(event_id)
+                         if row["status"] in ("scheduled", "active") for user in row["participants"])
+            order = self.enrollment_order(event, known)
+            ordered = self.enrollment_order({"enrollmentOrder": order}, known | added,
+                                             [user for user in members if user in added])
+            changed = {**event, "enrollmentOrder": ordered}
+            if restore_actor in added and event["config"]["visibility"] == "public":
+                changed["revokedAccess"] = sorted(set(event.get("revokedAccess", ())) - {restore_actor})
+            writes[self.key(event_id)] = changed
         if not await self.storage.transact(checks={self.key(event_id): event, "effect.v1:" + event_id: None,
-                roster_key: roster, key: before}, writes={key: after, roster_key: {"revision": str(uuid.uuid4())}}):
+                roster_key: roster, key: before}, writes=writes):
             raise ManagementConflictError("Occurrence membership changed.")
         return after
 
@@ -490,7 +573,7 @@ class EventService:
         revision = event["revision"]
         return {f"change.v2:{event['id']}:{revision}": {
             "revision": revision, "config": event["config"], "members": event["members"],
-            "invited": event["invited"], "at": self.clock()}}
+            "invited": event["invited"], "ownerId": event.get("ownerId"), "at": self.clock()}}
 
     def pending_invitee_ids(self, event, *, now=None):
         if event["status"] == "deleted":
@@ -548,6 +631,70 @@ class EventService:
             accepting_invitee=actor if accept else None)
         return {"state": "accepted" if accept else "declined", "synchronizationPending": accept}
 
+    async def leave_event(self, event, actor, *, revision=None, start_at=None):
+        event_id = event["id"]
+        if revision is not None and (type(revision) is not int or revision != event["revision"]):
+            raise ManagementConflictError("Membership changed. Reopen event controls.")
+        roster_key = "roster.v2:" + event_id
+        roster = await self.storage.get(roster_key)
+        rows = await self.occurrences(event_id)
+        now = self.clock()
+        open_rows = [row for row in rows if row["status"] in ("scheduled", "active")
+                     and row["startAt"] + row.get("configSnapshot", event["config"])["durationMinutes"] * 60 > now]
+        owner = event.get("ownerId")
+        members = set(event["members"])
+        if owner:
+            members.add(owner)
+        eligible = members | ({user for row in open_rows for user in row["participants"]}
+                              - set(event.get("revokedAccess", ())))
+        if actor not in eligible:
+            return "You're not an event member."
+        if event["config"]["kind"] == "once":
+            if start_at is not None and not any(row["startAt"] == start_at for row in open_rows):
+                raise ManagementConflictError("This session changed. Reopen event controls.")
+            if not open_rows and EventConfig.parse(event["config"]).first_instant() <= now:
+                raise ValueError("There is no upcoming session for this event.")
+        remaining = eligible - {actor}
+        order = self.enrollment_order(event, remaining)
+        members.discard(actor)
+        new_owner = order[0] if owner == actor and order else owner
+        if owner == actor and not order:
+            new_owner = None
+        if new_owner:
+            members.add(new_owner)
+        after = {**event, "revision": event["revision"] + 1,
+                 "members": sorted(members), "enrollmentOrder": order,
+                 "revokedAccess": sorted(set(event.get("revokedAccess", ())) | {actor})}
+        if owner:
+            after.setdefault("createdBy", owner)
+        if new_owner:
+            after["ownerId"] = new_owner
+        else:
+            after.pop("ownerId", None)
+        if not remaining:
+            after.update(status="deleted", deletionReason="empty_event", invited=[], invitationExpiresAt={})
+        checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
+        writes = {self.key(event_id): after, roster_key: {"revision": str(uuid.uuid4())}, **self.change_record(event)}
+        for row in rows:
+            if row["status"] not in ("scheduled", "active") and not (
+                    row["status"] == "cancelled" and row.get("cancellationReason") == "schedule_changed"):
+                continue
+            updated = {**row, "participants": [user for user in row["participants"] if user != actor],
+                       "optOut": sorted(set(row.get("optOut", ())) | {actor})}
+            if not remaining:
+                updated.update(status="cancelled", cancellationReason="empty_event")
+            if updated != row:
+                key = "occurrence.v2:" + row["id"]
+                checks[key] = row
+                writes[key] = {**updated, "revision": row["revision"] + 1}
+        if not await self.storage.transact(checks=checks, writes=writes):
+            raise ManagementConflictError("Event membership changed. Reopen event controls.")
+        if not remaining:
+            return "You left the event. The empty event has ended."
+        if owner == actor:
+            return "You left the event. Hosting was transferred."
+        return "You left the event and its future sessions."
+
     async def attendance_action(self, event_id, actor, action, *, start_at=None, revision=None):
         actor = member_ids([actor])[0]
         event = await self.get(event_id)
@@ -560,16 +707,9 @@ class EventService:
             raise PermissionError("You don't have access to this event.")
         if event["status"] == "deleted":
             raise ValueError("This event has ended.")
-        if action == "leave-series":
-            if revision is not None and (type(revision) is not int or revision != event["revision"]):
-                raise ManagementConflictError("Membership changed. Reopen event controls.")
-            if actor == event.get("ownerId"):
-                raise ValueError("The host must end the event or leave an individual session.")
-            if actor not in event["members"]:
-                return "You're not an event member."
-            await self.update({**event["config"], "eventId": event_id, "revision": event["revision"],
-                               "members": [member for member in event["members"] if member != actor]})
-            return "You left the event and its future sessions."
+        if action == "leave-series" or (action == "leave" and event["config"]["kind"] == "once"):
+            await self.materialize(event_id)
+            return await self.leave_event(await self.get(event_id), actor, revision=revision, start_at=start_at)
         if action not in ("join", "leave"):
             raise ValueError("Unknown attendance action.")
         if action == "join" and event["status"] == "paused":
@@ -597,7 +737,8 @@ class EventService:
             participants.add(actor)
         else:
             participants.remove(actor)
-        await self.participate(event_id, row["startAt"], sorted(participants), revision=row["revision"], expected_event=event)
+        await self.participate(event_id, row["startAt"], sorted(participants), revision=row["revision"], expected_event=event,
+                               restore_actor=actor if action == "join" else None)
         return "You joined the next session." if action == "join" else "You left the next session."
 
     async def transition(self, event_id, start_at, status, *, revision, attendance=None, event_revision=None):
