@@ -34,7 +34,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: cf7e615d584f8f122fcceea41347f030a8f6475f
+      HOST_COMMIT: 00d1fd30141b7bd8f1fe52d33d4ac8ac4000ef67
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,8 +44,7 @@ jobs:
         with:
           name: event-manager-3.12
           path: private-dist
-      - name: Download the checksum-pinned released SDK for tag publication
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Download the checksum-pinned released SDK for every integration run
         shell: bash
         run: |
           python - <<'PY'
@@ -64,11 +63,9 @@ jobs:
           test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
           python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
           sdk_version=$(python -c "import tomllib; print(tomllib.load(open('public-host/pyproject.toml','rb'))['project']['version'])")
-          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
-            python -m pip wheel ./public-host --no-deps --wheel-dir /tmp/integration-sdk
-          fi
           sdk_wheel="/tmp/integration-sdk/gamerhq_skill_sdk-${sdk_version}-py3-none-any.whl"
           test -f "$sdk_wheel"
+          test "$sdk_version" = '0.3.2'
           python -m pip install --no-deps --force-reinstall "$sdk_wheel"
           echo "SDK_VERSION=$sdk_version" >> "$GITHUB_ENV"
           echo "SDK_WHEEL=$sdk_wheel" >> "$GITHUB_ENV"
