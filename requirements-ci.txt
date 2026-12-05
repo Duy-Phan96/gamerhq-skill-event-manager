@@ -1,5 +1,5 @@
 # Reviewed published SDK preview; pip verifies the immutable wheel SHA256.
-gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/skill-sdk-v0.3.0/gamerhq_skill_sdk-0.3.0-py3-none-any.whl#sha256=1a2136365f7a75449871423d4e57c91a421c4684dafbe067e900d11b60354399
+gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/skill-sdk-v0.3.2/gamerhq_skill_sdk-0.3.2-py3-none-any.whl#sha256=afd992d56d81eccea2db35ea2fd3e7650842e0c13ce1b3999b2e2e2f235f2f9f
 tzdata==2026.3
 pytest==9.1.1
 setuptools==80.9.0
