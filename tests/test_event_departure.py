@@ -180,3 +180,69 @@ def test_future_unmaterialized_event_can_be_left_and_stale_card_is_rejected():
         await service.attendance_action(event_id, "100", "leave")
         assert (await service.get(event_id))["status"] == "deleted"
     run(scenario)
+
+
+def test_explicit_delete_retires_native_area_and_preserves_history_on_retry():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import pytest
+
+    async def scenario(visibility, recurring):
+        storage = Storage()
+        service = service_for(storage)
+        settings = config(visibility=visibility, chatEnabled=True, voiceEnabled=False).to_dict() if recurring else once(visibility=visibility, chatEnabled=True, voiceEnabled=False)
+        event = await service.create({**settings, "ownerId": "100", "invited": ["200"]})
+        event_id = event["id"]
+        resources = SimpleNamespace(
+            ensure_area=AsyncMock(return_value={"channelId": "10", "messageId": "20"}),
+            retire_area=AsyncMock(side_effect=[TimeoutError("Uncertain remote result"), True]),
+        )
+        await service.reconcile(event_id, resources)
+        before = await service.get(event_id)
+        occurrences = await service.occurrences(event_id)
+        assert occurrences
+        await service.set_status(event_id, before["revision"], "deleted")
+        deleted = await service.get(event_id)
+        assert deleted["deletionReason"] == "manual_delete"
+        assert not deleted["invited"] and not deleted["invitationExpiresAt"]
+        assert await service.list() == []
+        assert {row["id"] for row in await service.occurrences(event_id)} == {row["id"] for row in occurrences}
+        assert all(row["status"] == "cancelled" for row in await service.occurrences(event_id))
+        with pytest.raises(TimeoutError):
+            await service.reconcile(event_id, resources)
+        assert not (await service.get(event_id)).get("areaRetired")
+        service = service_for(storage)
+        ended = await service.reconcile(event_id, resources)
+        assert ended["areaRetired"] and ended["chat"] is None
+        await service.reconcile(event_id, resources)
+        assert resources.retire_area.await_count == 2
+        resources.ensure_area.assert_awaited_once()
+
+    for visibility in ("public", "private"):
+        for recurring in (False, True):
+            run(lambda: scenario(visibility, recurring))
+
+
+def test_explicit_delete_keeps_imported_area_for_separate_review():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    async def scenario():
+        storage = Storage()
+        service = service_for(storage)
+        event = await service.create({**once(chatEnabled=True, voiceEnabled=False), "ownerId": "100"})
+        event_id = event["id"]
+        resources = SimpleNamespace(
+            ensure_area=AsyncMock(return_value={"channelId": "10", "messageId": "20"}),
+            retire_area=AsyncMock(return_value=True),
+        )
+        await service.reconcile(event_id, resources)
+        before = await service.get(event_id)
+        assert await storage.transact(checks={service.key(event_id): before},
+                                      writes={service.key(event_id): {**before, "legacyEventIds": [123]}})
+        await service.set_status(event_id, before["revision"], "deleted")
+        ended = await service.reconcile(event_id, resources)
+        assert ended["deletionReason"] == "manual_delete_legacy"
+        assert ended["chat"] and not ended.get("areaRetired")
+        resources.retire_area.assert_not_awaited()
+    run(scenario)
