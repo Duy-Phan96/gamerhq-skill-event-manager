@@ -106,7 +106,7 @@ def test_restart_retires_voice_and_only_deleted_native_area(status):
             ensure_voice=AsyncMock(return_value={"channelId": "300"}), retire_voice=AsyncMock(return_value=True),
             retire_area=AsyncMock(return_value=True))
         await service.reconcile(event["id"], resources)
-        await service.set_status(event["id"], 1, status)
+        await service.set_status(event["id"], 1, status, retire_native=status == "deleted")
         resources.ensure_area.reset_mock()
         resources.ensure_voice.reset_mock()
         with patch("gamerhq_skill_event_manager.service.time.time", return_value=first["startAt"] + 86400):
