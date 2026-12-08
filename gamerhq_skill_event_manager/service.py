@@ -266,6 +266,11 @@ class EventService:
         checks = {self.key(event_id): before, "effect.v1:" + event_id: None}
         writes = {self.key(event_id): after}
         if status == "deleted":
+            # Imported areas were not created by this Skill and are not
+            # authorized for automatic destructive cleanup.
+            imported = any(key in before for key in ("legacy", "legacyEventIds", "legacyRecurrence"))
+            after.update(deletionReason="manual_delete_legacy" if imported else "manual_delete",
+                         invited=[], invitationExpiresAt={})
             roster_key = "roster.v2:" + event_id
             checks[roster_key] = await self.storage.get(roster_key)
             for row in await self.occurrences(event_id):
@@ -326,7 +331,7 @@ class EventService:
                     if await resources.retire_voice(key="voice:" + row["id"]):
                         await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
                             writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
-            if event["status"] == "deleted" and event.get("deletionReason") in ("empty_event", "retention_expired"):
+            if event["status"] == "deleted" and event.get("deletionReason") in ("empty_event", "retention_expired", "manual_delete"):
                 if event.get("areaRetired"):
                     return event
                 retire = getattr(resources, "retire_area", None)
