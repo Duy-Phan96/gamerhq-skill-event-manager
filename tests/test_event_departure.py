@@ -201,7 +201,7 @@ def test_explicit_delete_retires_native_area_and_preserves_history_on_retry():
         before = await service.get(event_id)
         occurrences = await service.occurrences(event_id)
         assert occurrences
-        await service.set_status(event_id, before["revision"], "deleted")
+        await service.set_status(event_id, before["revision"], "deleted", retire_native=True)
         deleted = await service.get(event_id)
         assert deleted["deletionReason"] == "manual_delete"
         assert not deleted["invited"] and not deleted["invitationExpiresAt"]
@@ -240,7 +240,7 @@ def test_explicit_delete_keeps_imported_area_for_separate_review():
         before = await service.get(event_id)
         assert await storage.transact(checks={service.key(event_id): before},
                                       writes={service.key(event_id): {**before, "legacyEventIds": [123]}})
-        await service.set_status(event_id, before["revision"], "deleted")
+        await service.set_status(event_id, before["revision"], "deleted", retire_native=True)
         ended = await service.reconcile(event_id, resources)
         assert ended["deletionReason"] == "manual_delete_legacy"
         assert ended["chat"] and not ended.get("areaRetired")
@@ -289,4 +289,34 @@ def test_retained_native_cleanup_is_explicit_revision_checked_and_excludes_impor
         resources.retire_area.assert_awaited_once()
         resources.ensure_area.assert_not_awaited()
         assert (await service.get(ids[1]))["chat"]
+    run(scenario)
+
+
+def test_old_delete_contract_does_not_retire_chat_but_reviewed_contract_does():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from gamerhq_skill_event_manager import create_skill
+
+    async def scenario():
+        storage = Storage()
+        service = service_for(storage)
+        skill = create_skill()
+        ctx = SimpleNamespace(storage=storage, actor_id=100)
+        for op in ("delete", "delete-retire"):
+            event = await service.create({**once(chatEnabled=True), "ownerId": "100"})
+            event_id = event["id"]
+            resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "10"}),
+                                        retire_area=AsyncMock(return_value=True))
+            await service.reconcile(event_id, resources)
+            before = await service.get(event_id)
+            if op == "delete":
+                await skill.handle(ctx, op, {"eventId": event_id, "revision": before["revision"]})
+                ended = await service.reconcile(event_id, resources)
+                assert ended["chat"] and not ended.get("areaRetired")
+                resources.retire_area.assert_not_awaited()
+            else:
+                await service.set_status(event_id, before["revision"], "deleted", retire_native=True)
+                ended = await service.reconcile(event_id, resources)
+                assert ended["areaRetired"] and ended["chat"] is None
+                resources.retire_area.assert_awaited_once()
     run(scenario)
