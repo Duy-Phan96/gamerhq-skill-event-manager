@@ -315,7 +315,9 @@ def test_old_delete_contract_does_not_retire_chat_but_reviewed_contract_does():
                 assert ended["chat"] and not ended.get("areaRetired")
                 resources.retire_area.assert_not_awaited()
             else:
-                await service.set_status(event_id, before["revision"], "deleted", retire_native=True)
+                preview = await skill.handle(ctx, "delete-retire-preview", {"eventId": event_id})
+                assert "messages will be deleted" in preview["retention"]
+                await skill.handle(ctx, op, {"eventId": event_id, "revision": preview["revision"]})
                 ended = await service.reconcile(event_id, resources)
                 assert ended["areaRetired"] and ended["chat"] is None
                 resources.retire_area.assert_awaited_once()
