@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 — explicit event cleanup candidate
+
+- Add an explicitly reviewed whole-event deletion contract that retires native event areas and cancels outstanding invitations and sessions. The original delete contract retains its old chat-retention behavior for older consumers.
+- Add revision-bound retained-native cleanup contracts for trusted Host administration. Never automatically delete historical retained areas or imported channels.
+- Requires a paired Host adapter with accurate destructive confirmation and administrator authorization. SDK 0.3.2 and existing capabilities remain unchanged.
+
 ## 0.1.4 — departure and lifecycle candidate
 
 - Persist enrollment order and transfer hosting atomically on full departure.

@@ -15,7 +15,8 @@ PREFIX = "event-manager."
 OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
     "participate", "attendance", "transition", "reconcile", "resolve-legacy", "join-code", "describe",
     "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update", "occurrences-delete-preview", "occurrences-delete",
-    "attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")
+    "attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership",
+    "cleanup-list", "cleanup-preview", "cleanup", "delete-retire-preview", "delete-retire")
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership"))
 
 
@@ -83,7 +84,7 @@ SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write
 
 
 class EventManagerSkill:
-    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.4", runtime_api_version="1",
+    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.5", runtime_api_version="1",
         description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
         permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
@@ -162,6 +163,9 @@ class EventManagerSkill:
             raise ValueError("Invitation is unavailable.")
         if op == "resolve-legacy":
             return await ctx.storage.get("legacy-reference.v1:" + str(int(payload["legacyEventId"]))) or {}
+        if op == "cleanup-list":
+            return {"events": [event for event in await service.list(include_deleted=True)
+                               if service.retained_native_area(event)]}
         if op == "list":
             events = await service.list()
             occurrences = []
@@ -251,10 +255,23 @@ class EventManagerSkill:
             if ctx.resources is None:
                 raise ValueError("Host managed resources are unavailable.")
             return {"event": await service.reconcile(event["id"], ctx.resources)}
+        if op == "cleanup-preview":
+            if not service.retained_native_area(event):
+                raise ValueError("This event is not eligible for native retained-area cleanup.")
+            return {"eventId": event["id"], "revision": event["revision"],
+                    "retention": "The retained native event text channel and its messages will be deleted. Database history remains."}
+        if op == "cleanup":
+            return {"event": await service.request_retained_area_cleanup(event["id"], payload.get("revision"))}
         if op == "delete-preview":
             return {"eventId": event["id"], "revision": event["revision"], "retention": "All history and Discord resources retained."}
-        if op == "delete":
-            return {"event": await service.set_status(event["id"], payload.get("revision"), "deleted")}
+        if op == "delete-retire-preview":
+            imported = any(key in event for key in ("legacy", "legacyEventIds", "legacyRecurrence"))
+            retention = ("History and imported Discord text area retained for separate owner review." if imported else
+                         "History retained. The native event text channel and its messages will be deleted; occupied voice is retired when safe.")
+            return {"eventId": event["id"], "revision": event["revision"], "retention": retention}
+        if op in ("delete", "delete-retire"):
+            return {"event": await service.set_status(event["id"], payload.get("revision"), "deleted",
+                                                      retire_native=op == "delete-retire")}
         raise ValueError("Unsupported management operation.")
 
     async def tick(self, ctx, _payload):

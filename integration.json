@@ -195,5 +195,23 @@
       "allowPrerelease": true,
       "releaseCI": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/47507685602"
     }
+  },
+  "explicitDeletionCandidate": {
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/419",
+    "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/17",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/420",
+    "skillVersion": "0.1.5",
+    "sdkVersion": "0.3.2",
+    "hostCandidate": "f4dc4ffcfb069b8bf7a1cd0a3984323fc88b7334",
+    "previousSkillCI": {
+      "commit": "2de98acd0ae191d8aee2e0096eae654311401284",
+      "run": 48071379072,
+      "status": "PASS",
+      "note": "Before additive contract/version compatibility change; not evidence for final candidate."
+    },
+    "status": "EXACT_PAIRED_CI_PENDING",
+    "newCapabilities": [],
+    "productionApproved": false,
+    "liveAcceptanceComplete": false
   }
 }

@@ -254,7 +254,7 @@ class EventService:
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
 
-    async def set_status(self, event_id, revision, status):
+    async def set_status(self, event_id, revision, status, *, retire_native=False):
         if status not in ("active", "paused", "deleted"):
             raise ValueError("Invalid event state.")
         before = await self.get(event_id)
@@ -266,6 +266,12 @@ class EventService:
         checks = {self.key(event_id): before, "effect.v1:" + event_id: None}
         writes = {self.key(event_id): after}
         if status == "deleted":
+            # Imported areas were not created by this Skill and are not
+            # authorized for automatic destructive cleanup.
+            imported = any(key in before for key in ("legacy", "legacyEventIds", "legacyRecurrence"))
+            if retire_native:
+                after.update(deletionReason="manual_delete_legacy" if imported else "manual_delete")
+            after.update(invited=[], invitationExpiresAt={})
             roster_key = "roster.v2:" + event_id
             checks[roster_key] = await self.storage.get(roster_key)
             for row in await self.occurrences(event_id):
@@ -275,6 +281,30 @@ class EventService:
                     writes[key] = {**row, "status": "cancelled", "revision": row["revision"] + 1}
         if not await self.storage.transact(checks=checks, writes=writes):
             raise ManagementConflictError("Concurrent event edit; reload.")
+        return self.present(after)
+
+    @staticmethod
+    def retained_native_area(event):
+        return (event["status"] == "deleted" and not event.get("areaRetired")
+                and bool(event.get("chat"))
+                and event.get("deletionReason") is None
+                and not any(key in event for key in ("legacy", "legacyEventIds", "legacyRecurrence")))
+
+    async def request_retained_area_cleanup(self, event_id, revision):
+        """Trusted Host admin request; no guessed Discord channel identities."""
+        before = await self.get(event_id)
+        if type(revision) is not int or revision != before["revision"]:
+            raise ManagementConflictError("Reload the cleanup review.")
+        if not self.retained_native_area(before):
+            raise ValueError("This event is not eligible for native retained-area cleanup.")
+        if any(row["status"] in ("scheduled", "active") for row in await self.occurrences(event_id)):
+            raise ValueError("Open sessions require lifecycle reconciliation before cleanup.")
+        after = {**before, "deletionReason": "manual_delete", "invited": [],
+                 "invitationExpiresAt": {}, "revision": revision + 1}
+        if not await self.storage.transact(
+                checks={self.key(event_id): before, "effect.v1:" + event_id: None},
+                writes={self.key(event_id): after, **self.change_record(before)}):
+            raise ManagementConflictError("Event changed before cleanup; reload.")
         return self.present(after)
 
     async def expire_finished_once(self, event_id):
@@ -326,7 +356,7 @@ class EventService:
                     if await resources.retire_voice(key="voice:" + row["id"]):
                         await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
                             writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
-            if event["status"] == "deleted" and event.get("deletionReason") in ("empty_event", "retention_expired"):
+            if event["status"] == "deleted" and event.get("deletionReason") in ("empty_event", "retention_expired", "manual_delete"):
                 if event.get("areaRetired"):
                     return event
                 retire = getattr(resources, "retire_area", None)

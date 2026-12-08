@@ -94,7 +94,7 @@ def test_disabling_chat_and_reminders_does_not_disable_temporary_voice():
 
 
 @pytest.mark.parametrize("status", ["paused", "deleted"])
-def test_restart_finishes_inactive_occurrences_and_retires_voice_without_deleting_area(status):
+def test_restart_retires_voice_and_only_deleted_native_area(status):
     async def scenario():
         start = timestamp("2030-01-07T18:50")
         storage = Storage()
@@ -103,9 +103,10 @@ def test_restart_finishes_inactive_occurrences_and_retires_voice_without_deletin
         first = (await service.materialize(event["id"]))[0]
         await service.transition(event["id"], first["startAt"], "active", revision=1)
         resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "100"}),
-            ensure_voice=AsyncMock(return_value={"channelId": "300"}), retire_voice=AsyncMock(return_value=True))
+            ensure_voice=AsyncMock(return_value={"channelId": "300"}), retire_voice=AsyncMock(return_value=True),
+            retire_area=AsyncMock(return_value=True))
         await service.reconcile(event["id"], resources)
-        await service.set_status(event["id"], 1, status)
+        await service.set_status(event["id"], 1, status, retire_native=status == "deleted")
         resources.ensure_area.reset_mock()
         resources.ensure_voice.reset_mock()
         with patch("gamerhq_skill_event_manager.service.time.time", return_value=first["startAt"] + 86400):
@@ -116,8 +117,13 @@ def test_restart_finishes_inactive_occurrences_and_retires_voice_without_deletin
         resources.retire_voice.assert_awaited_once()
         resources.ensure_voice.assert_not_awaited()
         if status == "deleted":
-            assert "Deleted" in resources.ensure_area.await_args.kwargs["overview"]
-        assert (await service.get(event["id"]))["chat"]["channelId"] == "100"
+            resources.retire_area.assert_awaited_once_with(key=event["resourceKey"])
+            resources.ensure_area.assert_not_awaited()
+            assert (await service.get(event["id"]))["areaRetired"]
+            assert (await service.get(event["id"]))["chat"] is None
+        else:
+            resources.retire_area.assert_not_awaited()
+            assert (await service.get(event["id"]))["chat"]["channelId"] == "100"
     asyncio.run(scenario())
 
 

@@ -33,7 +33,11 @@ Only `once` and `recurring` are primary event types. Recurrence selects at least
 one Monday–Sunday weekday and repeats indefinitely from the configured first
 date. Legacy finite-series end policies require explicit reconciliation; migration
 must not silently extend them. Pause and delete stop future scheduling/delivery;
-delete retains history and Discord resources for separate approved cleanup.
+the original delete contract retains Discord areas. The additive, explicitly reviewed
+`delete-retire.v1` contract retains database history, cancels invitations and open
+occurrences, and requests retirement of native event areas through the Host's
+identity-bound resource capability. Imported areas and previously deleted events
+without an explicit retirement reason remain available for separate owner review.
 
 Wall time is evaluated separately for each calendar date in an IANA zone.
 Ambiguous times use fold 0; nonexistent times move to the first valid local
