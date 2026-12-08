@@ -34,7 +34,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: 00d1fd30141b7bd8f1fe52d33d4ac8ac4000ef67
+      HOST_COMMIT: f4dc4ffcfb069b8bf7a1cd0a3984323fc88b7334
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
