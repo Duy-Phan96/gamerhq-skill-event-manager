@@ -254,7 +254,7 @@ class EventService:
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
 
-    async def set_status(self, event_id, revision, status):
+    async def set_status(self, event_id, revision, status, *, retire_native=False):
         if status not in ("active", "paused", "deleted"):
             raise ValueError("Invalid event state.")
         before = await self.get(event_id)
@@ -269,8 +269,9 @@ class EventService:
             # Imported areas were not created by this Skill and are not
             # authorized for automatic destructive cleanup.
             imported = any(key in before for key in ("legacy", "legacyEventIds", "legacyRecurrence"))
-            after.update(deletionReason="manual_delete_legacy" if imported else "manual_delete",
-                         invited=[], invitationExpiresAt={})
+            if retire_native:
+                after.update(deletionReason="manual_delete_legacy" if imported else "manual_delete")
+            after.update(invited=[], invitationExpiresAt={})
             roster_key = "roster.v2:" + event_id
             checks[roster_key] = await self.storage.get(roster_key)
             for row in await self.occurrences(event_id):
