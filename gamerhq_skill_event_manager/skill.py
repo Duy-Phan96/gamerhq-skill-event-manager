@@ -252,7 +252,10 @@ class EventManagerSkill:
                 raise ValueError("Host managed resources are unavailable.")
             return {"event": await service.reconcile(event["id"], ctx.resources)}
         if op == "delete-preview":
-            return {"eventId": event["id"], "revision": event["revision"], "retention": "All history and Discord resources retained."}
+            imported = any(key in event for key in ("legacy", "legacyEventIds", "legacyRecurrence"))
+            retention = ("History and imported Discord text area retained for separate owner review." if imported else
+                         "History retained. The native event text channel and its messages will be deleted; occupied voice is retired when safe.")
+            return {"eventId": event["id"], "revision": event["revision"], "retention": retention}
         if op == "delete":
             return {"event": await service.set_status(event["id"], payload.get("revision"), "deleted")}
         raise ValueError("Unsupported management operation.")
