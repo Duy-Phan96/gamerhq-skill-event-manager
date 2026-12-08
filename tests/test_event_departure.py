@@ -246,3 +246,47 @@ def test_explicit_delete_keeps_imported_area_for_separate_review():
         assert ended["chat"] and not ended.get("areaRetired")
         resources.retire_area.assert_not_awaited()
     run(scenario)
+
+
+def test_retained_native_cleanup_is_explicit_revision_checked_and_excludes_imports():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import pytest
+    from skill_runtime import ManagementConflictError
+    from gamerhq_skill_event_manager import create_skill
+
+    async def scenario():
+        storage = Storage()
+        service = service_for(storage)
+        active = await service.create({**once(), "ownerId": "100"})
+        ids = []
+        for imported in (False, True):
+            event = await service.create({**once(chatEnabled=True), "ownerId": "100"})
+            before = await service.get(event["id"])
+            old = {**before, "status": "deleted", "chat": {"channelId": "10"}}
+            if imported:
+                old["legacyEventIds"] = [123]
+            assert await storage.transact(checks={service.key(event["id"]): before},
+                                          writes={service.key(event["id"]): old})
+            ids.append(event["id"])
+        skill = create_skill()
+        ctx = SimpleNamespace(storage=storage, actor_id=100)
+        listed = await skill.handle(ctx, "cleanup-list", {})
+        assert [event["id"] for event in listed["events"]] == [ids[0]]
+        for ident in (active["id"], ids[1]):
+            with pytest.raises(ValueError, match="not eligible"):
+                await service.request_retained_area_cleanup(ident, 1)
+        preview = await skill.handle(ctx, "cleanup-preview", {"eventId": ids[0]})
+        with pytest.raises(ManagementConflictError):
+            await service.request_retained_area_cleanup(ids[0], preview["revision"] + 1)
+        assert (await service.get(ids[0])).get("deletionReason") is None
+        await skill.handle(ctx, "cleanup", {"eventId": ids[0], "revision": preview["revision"]})
+        assert (await service.get(ids[0]))["deletionReason"] == "manual_delete"
+        assert (await skill.handle(ctx, "cleanup-list", {}))["events"] == []
+        resources = SimpleNamespace(retire_area=AsyncMock(return_value=True), ensure_area=AsyncMock())
+        await service.reconcile(ids[0], resources)
+        assert (await service.get(ids[0]))["areaRetired"]
+        resources.retire_area.assert_awaited_once()
+        resources.ensure_area.assert_not_awaited()
+        assert (await service.get(ids[1]))["chat"]
+    run(scenario)
