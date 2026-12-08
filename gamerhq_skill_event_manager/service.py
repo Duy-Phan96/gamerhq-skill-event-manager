@@ -282,6 +282,30 @@ class EventService:
             raise ManagementConflictError("Concurrent event edit; reload.")
         return self.present(after)
 
+    @staticmethod
+    def retained_native_area(event):
+        return (event["status"] == "deleted" and not event.get("areaRetired")
+                and bool(event.get("chat"))
+                and event.get("deletionReason") is None
+                and not any(key in event for key in ("legacy", "legacyEventIds", "legacyRecurrence")))
+
+    async def request_retained_area_cleanup(self, event_id, revision):
+        """Trusted Host admin request; no guessed Discord channel identities."""
+        before = await self.get(event_id)
+        if type(revision) is not int or revision != before["revision"]:
+            raise ManagementConflictError("Reload the cleanup review.")
+        if not self.retained_native_area(before):
+            raise ValueError("This event is not eligible for native retained-area cleanup.")
+        if any(row["status"] in ("scheduled", "active") for row in await self.occurrences(event_id)):
+            raise ValueError("Open sessions require lifecycle reconciliation before cleanup.")
+        after = {**before, "deletionReason": "manual_delete", "invited": [],
+                 "invitationExpiresAt": {}, "revision": revision + 1}
+        if not await self.storage.transact(
+                checks={self.key(event_id): before, "effect.v1:" + event_id: None},
+                writes={self.key(event_id): after, **self.change_record(before)}):
+            raise ManagementConflictError("Event changed before cleanup; reload.")
+        return self.present(after)
+
     async def expire_finished_once(self, event_id):
         """Close a one-time event 72 hours after its scheduled end; keep history."""
         event = await self.get(event_id)
