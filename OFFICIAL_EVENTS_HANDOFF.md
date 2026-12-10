@@ -120,3 +120,11 @@ write permission or publication step. Candidate wheel bytes have existing
 unreleased version labels; evidence includes exact source SHAs and wheel
 hashes, not a released package identity. Actual successor and independently
 versioned release acceptance remain separate.
+
+Paired CI 48586065432: both interpreters built/imported the candidate wheels
+successfully; 101 existing tests passed on each, but the additional tenant
+isolation fixture failed before its assertions with SQLite mode=rw because
+it bound a nonexistent database. Correct the fixture using the Host's real
+GuildTenantStore.provision/scope lifecycle with independent temporary files.
+Do not change runtime/database safeguards, weaken assertions or treat the
+failed run as paired acceptance. Rerun the same matrix on corrected fixture.
