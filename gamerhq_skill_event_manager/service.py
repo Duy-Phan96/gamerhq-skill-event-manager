@@ -226,7 +226,12 @@ class EventService:
             raise ManagementConflictError("Reload before editing this event.")
         roster_key = "roster.v2:" + before["id"]
         roster = await self.storage.get(roster_key)
-        validated = await self.validate(payload, application_acceptance=application_acceptance is not None)
+        # Preserve the ordinary editor/invitation validation call. Only the
+        # internal, transaction-bound application approval needs the exception.
+        if application_acceptance is None:
+            validated = await self.validate(payload)
+        else:
+            validated = await self.validate(payload, application_acceptance=True)
         invitation_ttl = validated["invitationTtlHours"]
         prior_expiries = before.get("invitationExpiresAt", {})
         expiry = self.clock() + invitation_ttl * 3600
