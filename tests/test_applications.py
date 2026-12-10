@@ -487,3 +487,129 @@ def test_existing_occurrence_editor_preview_cannot_bypass_application():
                     await skill.handle(ctx, op, payload)
         assert (await service.occurrences(event_id))[0]["participants"] == ["10"]
     run(scenario)
+
+
+@pytest.mark.parametrize("revision", [1, 0, None, 999])
+def test_private_submission_revision_cannot_reveal_event_existence(revision):
+    async def scenario():
+        service, apps, event_id = await setup(visibility="private", invited=("20",))
+        for target in (event_id, "missing-event"):
+            with pytest.raises(PermissionError, match="This event is unavailable"):
+                await apps.submit(target, "30", event_revision=revision, request_id="attempt", answers={})
+        assert await apps.mine("30") == []
+    run(scenario)
+
+
+def test_application_history_does_not_disclose_later_private_event_title():
+    async def scenario():
+        service, apps, event_id = await setup()
+        await submit(apps, event_id)
+        event = await service.get(event_id)
+        await service.update({**event["config"], "eventId": event_id, "revision": event["revision"],
+                              "visibility": "private", "name": "Private replacement title"})
+        summary = (await apps.mine("20"))[0]
+        assert summary["name"] == "Raid" and summary["status"] == "withdrawn"
+        assert "Private replacement title" not in repr(summary)
+        await apps.close_stale(event_id)
+        assert (await apps.mine("20"))[0]["name"] == "Raid"
+        assert (await apps.get(event_id, "20"))["answers"] == {}
+    run(scenario)
+
+
+def test_revoked_then_reissued_invitation_same_second_is_new_grant():
+    async def scenario():
+        service, apps, event_id = await setup(visibility="private", invited=("20", "30"))
+        await submit(apps, event_id, "20")
+        await submit(apps, event_id, "30")
+        event = await service.get(event_id)
+        deadline = event["invitationExpiresAt"]["20"]
+        first_generation = event["applicationInviteGenerations"]["20"]
+        await service.update({**event["config"], "eventId": event_id, "revision": event["revision"], "invited": ["30"]})
+        event = await service.get(event_id)
+        await service.update({**event["config"], "eventId": event_id, "revision": event["revision"], "invited": ["20", "30"]})
+        event = await service.get(event_id)
+        assert event["invitationExpiresAt"]["20"] == deadline
+        assert event["applicationInviteGenerations"]["20"] != first_generation
+        assert "applicationInviteGenerations" not in service.present(event)
+        assert (await apps.get(event_id, "20"))["status"] == "withdrawn"
+        assert (await apps.get(event_id, "30"))["status"] == "pending"
+        with pytest.raises(ValueError, match="no longer pending"):
+            await review(apps, event_id, "20")
+        assert (await submit(apps, event_id, "20", request="new-grant"))["status"] == "pending"
+        assert (await review(apps, event_id, "20"))["status"] == "accepted"
+        assert (await apps.get(event_id, "30"))["status"] == "pending"
+        assert (await service.get(event_id))["members"] == ["10", "20"]
+    run(scenario)
+
+
+def test_superseded_submission_cannot_return_new_attempt_answers():
+    async def scenario():
+        service, apps, event_id = await setup()
+        await submit(apps, event_id)
+        await apps.withdraw(event_id, "20", revision=1)
+        await submit(apps, event_id, request="new-request", answers={"rank": "Private new answer"})
+        old = await submit(apps, event_id)
+        assert old["requestSuperseded"] is True and old["status"] == "pending"
+        assert "answers" not in old and "questions" not in old
+        assert (await apps.get(event_id, "20"))["answers"] == {"rank": "Private new answer"}
+    run(scenario)
+
+
+@pytest.mark.parametrize("race", ["withdraw", "cancel", "host-transfer"])
+def test_owner_review_list_rejects_changed_private_snapshot(race):
+    async def scenario():
+        service, apps, event_id = await setup(capacity=4)
+        if race == "host-transfer":
+            await submit(apps, event_id, "30")
+            await review(apps, event_id, "30")
+        await submit(apps, event_id, "20")
+        original = service.storage.transact
+        fired = False
+
+        async def change_before_check(*, checks, writes):
+            nonlocal fired
+            if not writes and not fired:
+                fired = True
+                if race == "withdraw":
+                    await apps.withdraw(event_id, "20", revision=1)
+                elif race == "cancel":
+                    row = (await service.occurrences(event_id))[0]
+                    await service.transition(event_id, row["startAt"], "cancelled", revision=row["revision"])
+                else:
+                    await service.leave_event(await service.get(event_id), "10")
+            return await original(checks=checks, writes=writes)
+
+        service.storage.transact = change_before_check
+        with pytest.raises(ManagementConflictError):
+            await apps.list(event_id, "10")
+        assert fired
+        if race == "host-transfer":
+            with pytest.raises(PermissionError):
+                await apps.list(event_id, "10")
+            assert (await apps.list(event_id, "30"))["applications"]
+        else:
+            assert all(app["answers"] == {} for app in (await apps.list(event_id, "10"))["applications"])
+    run(scenario)
+
+
+def test_preview_does_not_return_private_questions_after_invitation_revoked():
+    async def scenario():
+        service, apps, event_id = await setup(visibility="private", invited=("20",))
+        original = service.storage.transact
+        fired = False
+
+        async def revoke_before_check(*, checks, writes):
+            nonlocal fired
+            if not writes and not fired:
+                fired = True
+                event = await service.get(event_id)
+                await service.update({**event["config"], "eventId": event_id, "revision": event["revision"], "invited": []})
+            return await original(checks=checks, writes=writes)
+
+        service.storage.transact = revoke_before_check
+        with pytest.raises(ManagementConflictError):
+            await apps.preview(event_id, "20")
+        assert fired
+        with pytest.raises(PermissionError):
+            await apps.preview(event_id, "20")
+    run(scenario)

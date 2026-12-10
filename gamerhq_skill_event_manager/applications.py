@@ -55,7 +55,8 @@ class ApplicationService:
         if event["config"]["visibility"] == "private":
             actor = application["memberId"]
             return (actor not in self.events.pending_invitee_ids(event) or
-                    event.get("invitationExpiresAt", {}).get(actor) != application.get("inviteDeadline"))
+                    event.get("invitationExpiresAt", {}).get(actor) != application.get("inviteDeadline") or
+                    event.get("applicationInviteGenerations", {}).get(actor) != application.get("inviteGeneration"))
         return False
 
     @staticmethod
@@ -80,9 +81,21 @@ class ApplicationService:
                           answers=application["answers"] if pending else {})
         return result
 
-    async def _open(self, event, actor):
+    def _require_application_access(self, event, actor):
         if event["config"]["visibility"] == "private" and actor not in self.events.pending_invitee_ids(event):
             raise PermissionError("This event is unavailable.")
+
+    async def _verify_snapshot(self, event, occurrence_key, row, applications=None):
+        """Read-only atomic check of authorization and private response data."""
+        checks = {self.events.key(event["id"]): event}
+        if occurrence_key is not None:
+            checks[occurrence_key] = row
+        checks.update(applications or {})
+        if not await self.storage.transact(checks=checks, writes={}):
+            raise ManagementConflictError("Event or application changed. Reopen applications.")
+
+    async def _open(self, event, actor):
+        self._require_application_access(event, actor)
         if (event["status"] != "active" or self._ended(event) or
                 event["config"]["kind"] != "once" or not event.get("ownerId")):
             raise ValueError("This event is not accepting applications.")
@@ -101,8 +114,12 @@ class ApplicationService:
     async def preview(self, event_id, actor, *, answers=None):
         actor = member_ids([actor])[0]
         event = await self._event(event_id)
-        _, row = await self._open(event, actor)
+        occurrence_key, row = await self._open(event, actor)
         self._capacity(event, row)
+        await self._verify_snapshot(event, occurrence_key, row)
+        self._require_application_access(event, actor)
+        if self._ended(event):
+            raise ValueError("This event is not accepting applications.")
         result = {"eventId": event_id, "eventRevision": event["revision"], "name": event["config"]["name"],
                   "questions": event["config"].get("applicationQuestions", [])}
         if answers is not None:
@@ -125,10 +142,17 @@ class ApplicationService:
                 raise ValueError("Invalid application answers.")
             normalized = {k: v.strip() for k, v in answers.items() if v.strip()}
             fingerprint = previous["requests"][request_id]
-            _, row = await self._occurrence(event)
+            occurrence_key, row = await self._occurrence(event)
+            await self._verify_snapshot(event, occurrence_key, row, {key: previous})
             if fingerprint is not None and not self._closed(event, previous, row) and fingerprint != self._fingerprint(normalized):
                 raise ManagementConflictError("This confirmation was already used.")
-            return self._view(event, previous, details=True, row=row)
+            superseded = fingerprint is None and previous["status"] == "pending" and not self._closed(event, previous, row)
+            result = self._view(event, previous, details=not superseded, row=row)
+            if superseded:
+                result["requestSuperseded"] = True
+            return result
+        # Reject ineligible private callers before revealing a revision mismatch.
+        self._require_application_access(event, actor)
         self._revision(event_revision, event["revision"])
         occurrence_key, row = await self._open(event, actor)
         self._capacity(event, row)
@@ -145,10 +169,12 @@ class ApplicationService:
         application = {"eventId": event_id, "memberId": actor,
                        "revision": previous["revision"] + 1 if previous else 1,
                        "policyRevision": event["applicationPolicyRevision"], "status": "pending",
-                       "submittedAt": self.events.clock(), "questions": event["config"].get("applicationQuestions", []),
+                       "submittedAt": self.events.clock(), "eventName": event["config"]["name"],
+                       "questions": event["config"].get("applicationQuestions", []),
                        "answers": normalized, "requests": requests}
         if event["config"]["visibility"] == "private":
             application["inviteDeadline"] = event.get("invitationExpiresAt", {}).get(actor)
+            application["inviteGeneration"] = event.get("applicationInviteGenerations", {}).get(actor)
         if self._ended(event) or (event["config"]["visibility"] == "private" and
                 actor not in self.events.pending_invitee_ids(event)):
             raise ValueError("This event is not accepting applications.")
@@ -170,15 +196,20 @@ class ApplicationService:
                 application = await self.storage.get(self.key(event["id"], actor))
                 if application:
                     _, row = await self._occurrence(event)
-                    result.append({**self._view(event, application, row=row), "name": event["config"]["name"]})
+                    # A historical application is not permission to read the
+                    # current event title, especially after a visibility change.
+                    result.append({**self._view(event, application, row=row),
+                                   "name": application.get("eventName", "Event application")})
         return result
 
     async def get(self, event_id, actor):
-        application = await self.storage.get(self.key(event_id, actor))
+        key = self.key(event_id, actor)
+        application = await self.storage.get(key)
         if not application:
             raise ValueError("No application found.")
         event = await self.events.get(event_id)
-        _, row = await self._occurrence(event)
+        occurrence_key, row = await self._occurrence(event)
+        await self._verify_snapshot(event, occurrence_key, row, {key: application})
         return self._view(event, application, details=True, row=row)
 
     def _host(self, event, actor):
@@ -188,19 +219,15 @@ class ApplicationService:
     async def list(self, event_id, actor, *, after="", limit=20):
         event = await self._event(event_id, message="Only the current event host can manage applications.")
         self._host(event, actor)
-        _, row = await self._occurrence(event)
+        occurrence_key, row = await self._occurrence(event)
         integer(limit, "Application page size", 1, 25)
         prefix = self.prefix(event_id)
         if after:
             after = self.key(event_id, after)
         keys = await self.storage.list_keys(prefix=prefix, after=after, limit=limit + 1)
-        result = []
-        for key in keys[:limit]:
-            app = await self.storage.get(key)
-            if app:
-                result.append(self._view(event, app, details=True, row=row))
-        if await self.events.get(event_id) != event:
-            raise ManagementConflictError("Event changed. Reopen applications.")
+        snapshots = {key: await self.storage.get(key) for key in keys[:limit]}
+        await self._verify_snapshot(event, occurrence_key, row, snapshots)
+        result = [self._view(event, app, details=True, row=row) for app in snapshots.values() if app]
         return {"applications": result, "nextCursor": keys[limit - 1][len(prefix):] if len(keys) > limit else None,
                 "eventRevision": event["revision"], "capacity": event["config"]["maxPlayers"],
                 "members": len(event["members"])}
@@ -253,9 +280,12 @@ class ApplicationService:
                 "invited": [user for user in self.events.pending_invitee_ids(event) if user != member_id]},
                 application_acceptance=(key, app, after), expected_event=event,
                 accepting_invitee=member_id if private else None)
-        elif not await self.storage.transact(checks={self.events.key(event_id): event, key: app, occurrence_key: row},
-                                              writes={key: after}):
-            raise ManagementConflictError("Application changed. Reopen applications.")
+        else:
+            if self._closed(event, app, row):
+                raise ValueError("This application is no longer pending.")
+            if not await self.storage.transact(checks={self.events.key(event_id): event, key: app, occurrence_key: row},
+                                               writes={key: after}):
+                raise ManagementConflictError("Application changed. Reopen applications.")
         return {**self._view(event, after), "synchronizationPending": accept}
 
     async def close_stale(self, event_id):

@@ -74,6 +74,7 @@ class EventService:
                    "capacity": event["config"]["maxPlayers"]} if current else None
         state = copy.deepcopy(event)
         state.pop("invitationExpiresAt", None)
+        state.pop("applicationInviteGenerations", None)
         return {**state, "invited": self.pending_invitee_ids(event, now=now),
                 "active": event["status"] == "active", "nextSession": session, **preview}
 
@@ -195,6 +196,8 @@ class EventService:
             event["createdBy"] = event["ownerId"]
         if requires_application(event["config"]):
             event["applicationPolicyRevision"] = 1
+            if event["config"]["visibility"] == "private":
+                event["applicationInviteGenerations"] = dict.fromkeys(event["invited"], 1)
         order = ([event["ownerId"]] if event.get("ownerId") else []) + list(self.supplied_order(payload.get("members", [])))
         event["enrollmentOrder"] = self.enrollment_order(event, event["members"], order)
         if existing or not await self.storage.compare_and_set(self.key(event_id), None, event):
@@ -242,6 +245,14 @@ class EventService:
         if (requires_application(after["config"]) or "applicationPolicyRevision" in before) and (
                 terms(after["config"]) != terms(before["config"])):
             after["applicationPolicyRevision"] = after["revision"]
+        if requires_application(after["config"]) and after["config"]["visibility"] == "private":
+            prior_generations = before.get("applicationInviteGenerations", {})
+            # Keep the generation for retained invitations. A revoked/expired
+            # invitation reissued in the same second must still be a new grant.
+            after["applicationInviteGenerations"] = {
+                user: prior_generations.get(user, after["revision"]) for user in validated["invited"]}
+        else:
+            after.pop("applicationInviteGenerations", None)
         changed_schedule = payload.get("convertLegacySchedule") is True or any(
             after["config"][key] != before["config"][key] for key in SCHEDULE_FIELDS)
         if changed_schedule:
@@ -336,6 +347,7 @@ class EventService:
             if retire_native:
                 after.update(deletionReason="manual_delete_legacy" if imported else "manual_delete")
             after.update(invited=[], invitationExpiresAt={})
+            after.pop("applicationInviteGenerations", None)
             roster_key = "roster.v2:" + event_id
             checks[roster_key] = await self.storage.get(roster_key)
             for row in await self.occurrences(event_id):
@@ -365,6 +377,7 @@ class EventService:
             raise ValueError("Open sessions require lifecycle reconciliation before cleanup.")
         after = {**before, "deletionReason": "manual_delete", "invited": [],
                  "invitationExpiresAt": {}, "revision": revision + 1}
+        after.pop("applicationInviteGenerations", None)
         if not await self.storage.transact(
                 checks={self.key(event_id): before, "effect.v1:" + event_id: None},
                 writes={self.key(event_id): after, **self.change_record(before)}):
@@ -398,6 +411,7 @@ class EventService:
             return event
         after = {**event, "status": "deleted", "deletionReason": "retention_expired",
                  "revision": event["revision"] + 1, "invited": [], "invitationExpiresAt": {}}
+        after.pop("applicationInviteGenerations", None)
         checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
         checks.update({"occurrence.v2:" + row["id"]: row for row in rows})
         if not await self.storage.transact(checks=checks,
@@ -691,6 +705,9 @@ class EventService:
             return event
         key = self.key(event["id"])
         after = {**event, "invited": pending, "invitationExpiresAt": expiries}
+        if "applicationInviteGenerations" in event:
+            after["applicationInviteGenerations"] = {
+                user: generation for user, generation in event["applicationInviteGenerations"].items() if user in pending}
         writes = {key: after}
         if pending != event["invited"]:
             after["revision"] += 1
@@ -774,6 +791,7 @@ class EventService:
             after.pop("ownerId", None)
         if not remaining:
             after.update(status="deleted", deletionReason="empty_event", invited=[], invitationExpiresAt={})
+            after.pop("applicationInviteGenerations", None)
         checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
         writes = {self.key(event_id): after, roster_key: {"revision": str(uuid.uuid4())}, **self.change_record(event)}
         for row in rows:

@@ -28,13 +28,19 @@ Host RC19 is outside this PR.
   creates a new application. Review reapplication policy and rate limits.
 - Applications close when the event ends/deletes, the session is cancelled,
   a private invitation expires/is revoked, or the advertised terms change.
+  Reissued invitations have a new generation even in the same second; a
+  previous application cannot become eligible again without fresh consent.
   Pause blocks new submissions and reviews without closing. Stale pending
   records immediately show Withdrawn and hide answers; the existing scheduler
   persists the closed state. Accepted history is distinct from current membership.
 - Proposed conservative privacy policy: retain answers and question snapshots
   only while pending; redact on decision, withdrawal and automatic closure.
-  Terminal records keep status, timestamps, actor, revision and bounded opaque
-  request IDs but no answers or answer fingerprints. Owner must review this
+  Terminal records keep status, timestamps, actor, revision, submitted event
+  title and bounded opaque request IDs but no answers or answer fingerprints.
+  The applicant's historical title is a snapshot, not continuing access to
+  renamed private events. Superseded request retries return current status
+  without newer answers. Private reads use bounded check-only atomic storage
+  transactions against the event, occurrence and returned application rows. Owner must review this
   retention choice and the overall account/data-deletion policy before rollout.
   Notification delivery remains a paired Host integration gate.
 
@@ -160,6 +166,18 @@ unchanged for Direct Join; extend only the opt-in presentation.
    occurrence editor, attendance, generic management/Web) and privacy/tenant
    routing. Keep old Host and Skill pairing until reviewed. Host-side tests
    must verify effective Discord access, private UI and stale callbacks.
+   RC19 hosts/gamerhq/web_platform.py: MEMBER_EVENT_CONTRACTS currently lists
+   only existing member event operations. Unlisted management calls go through
+   the manager gate (including trusted actorless service operations). Add the
+   seven exact actor-bound application IDs only after review; never wildcard
+   the prefix or expose general event get/list/create/update to member callers.
+   The existing _require_member checks the caller; paired Host must also
+   verify applicant is a current non-bot guild member before acceptance and
+   enforce the existing public event policy. Web actor ID comes from the
+   authenticated service header, not browser payload. Until this pairing is
+   tested, do not expose application endpoints in Web. The RC19
+   GamerHQSkillStorage.transact supports empty writes for snapshot checks;
+   SDK/Host capabilities remain unchanged.
 6. Agree recurring application scope, invitation behavior, decline/reapply,
    answer retention, notification semantics and existing member behavior before
    integration. Do not implement official events, XP, Event Team or brackets.
@@ -168,6 +186,8 @@ unchanged for Direct Join; extend only the opt-in presentation.
 Existing event/occurrence keys and schema unchanged; omitted mode is Direct Join,
 no bulk migration. Only new opt-in events gain policy metadata and application rows.
 Legacy import stays unchanged. Test exact paired installed wheel and restore.
+The private invitation-generation map lives on the existing event only while
+needed; it is not a new invitation store. Direct Join remains unchanged.
 Older 0.1.5 ignores application rows and cannot parse opt-in config, so do not
 downgrade against an upgraded writable store. Use matching pre-upgrade backup
 only after reviewing subsequent domain/resource effects; otherwise fix forward
