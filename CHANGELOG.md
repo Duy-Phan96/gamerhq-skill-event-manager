@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Phase 3 draft
+## 0.1.6 — RC20 qualification candidate
 
 - Add optional native one-time event applications with private, bounded questions,
   revision-checked decisions and atomic admission; Direct Join remains default.
@@ -10,8 +10,9 @@
 - Durable best-effort decision notification claim/result on the existing
   application row; no automatic ambiguous resend, no new scheduler or queue.
 - Additive actor-bound management contracts; paired Host UI and notification
-  delivery pending, recurrence/legacy mode intentionally unavailable.
-- No version bump, publication or deployment in this draft.
+  delivery prepared in Host #457; recurring/imported events remain Direct Join.
+- Owner approved the bounded product scope. Exact paired qualification pending;
+  no publication, live migration or deployment authorized.
 
 ## 0.1.5 — explicit event cleanup candidate
 

@@ -222,7 +222,7 @@
     "sdkSha256": "afd992d56d81eccea2db35ea2fd3e7650842e0c13ce1b3999b2e2e2f235f2f9f",
     "runtimeApi": "1",
     "newCapabilities": [],
-    "status": "DRAFT_NATIVE_ONE_TIME_APPLICATIONS_HOST_HANDOFF_PENDING",
+    "status": "OWNER_SCOPE_APPROVED_RC20_PAIRED_QUALIFICATION_PENDING",
     "initialDraftCI": {
       "commit": "3f036757f20505142d4db7121b5c3afdc69d4abb",
       "run": 48545969716,
@@ -246,15 +246,37 @@
       "candidateImageSha256": "f5093cdbf6d666076b1fc3a7d8b58ea16a616487b96d1e39e1be20a8785c0b8f",
       "released": false
     },
-    "handoffState": "PHASE_3_DRAFT_TESTS_PASS",
-    "localGitDiffCheck": "NOT_EXECUTED_NO_AUTHORIZED_LOCAL_CHECKOUT",
-    "exactSuccessorHostPairing": "PENDING",
+    "handoffState": "MAINCHAT_INTEGRATION_ACCEPTED",
+    "localGitDiffCheck": "PENDING_AUTHORIZED_CI_CHECKOUT",
+    "exactSuccessorHostPairing": "CI_PENDING",
     "requiredCompanions": [
       "Host compact Builder, cards, invitations and private application review/status UI",
       "Host existing private DM adapter integration with bounded claim/result; owner approval of best-effort no ambiguous resend policy",
       "Owner review recurring scope, private invite semantics, reapplication and answer retention"
     ],
     "productionApproved": false,
-    "liveAcceptanceComplete": false
+    "liveAcceptanceComplete": false,
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/457",
+    "coordinationIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/453",
+    "reviewedSkillSource": "34648024c7ebb2606656529e2301c93744f91b2a",
+    "skillVersion": "0.1.6",
+    "candidateHostCommit": "827c7a5ae004e633f3f9b02222a766adcc6776b3",
+    "ownerScopeApproved": true,
+    "ownerApprovalDate": "2026-12-10",
+    "ownerApprovalEvidence": "https://github.com/Duy-Phan96/GamerHQ/issues/453#issuecomment-7589175674",
+    "productScope": {
+      "defaultMode": "direct_join",
+      "applicationRequired": "native-one-time-only",
+      "privateInvitation": "application-eligibility-not-admission",
+      "questionLimit": 5,
+      "pendingReservesSeat": false,
+      "declined": "terminal",
+      "reapplicationLimit": 5,
+      "preserveMembers": true,
+      "reviewer": "current-event-owner",
+      "terminalAnswers": "redacted",
+      "dm": "single-best-effort-attempt-no-ambiguous-resend",
+      "web": "blocked"
+    }
   }
 }
