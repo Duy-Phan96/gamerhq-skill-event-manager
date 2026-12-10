@@ -1,0 +1,138 @@
+# Phase 3 — event participation applications (draft, not releasable)
+
+Tracking: #18. Base 673a7efe0358a292ba9fa9cc65ac472b7690f241 (0.1.5).
+SDK released pin 0.3.2, Runtime API 1, same four capabilities. No deployment,
+release, other repository, workflow or lock changes. Proposed next version:
+0.1.6 after paired contract/UX review (not tagged or published here).
+Host RC19 is outside this PR.
+
+## Scope and product decisions
+- Distinct from staff/team role applications (Host roadmap) and official events.
+- Add optional `participationMode: direct_join | application_required`, independent
+  of visibility; omitted/default mode preserves old serialized config and create
+  fingerprints. Optional `applicationQuestions` list: up to five stable IDs,
+  45-character labels, required/optional, 500-character answer limit. No answers
+  in public Event state or history. Warn users not to provide personal information.
+- Initial candidate enables only native one-time events, before start. Recurring
+  scope (series membership vs occurrence) is explicitly unresolved; reject
+  application-required recurring events. Imported/legacy events cannot opt in
+  until share-code semantics are reviewed. Direct Join continues for all.
+- Private application access requires a current invitation; candidate treats it
+  as permission to apply, not admission. Existing Direct Join invite responses
+  unchanged. Owner must review this opt-in invite interpretation and whether to
+  allow preapproval or application from a share code.
+- Pending applicants occupy no seat. Full events reject new applications and
+  approval. Current owner only (not arbitrary admins or event-team roles).
+- Declined is terminal in this slice. Withdrawn or accepted-but-left may apply
+  again with a fresh request, up to five attempts. Existing request replay never
+  creates a new application. Review reapplication policy and rate limits.
+- Applications close when the event ends/deletes or materially changes its
+  advertised terms. Pause blocks new submissions and reviews without closing.
+  Pending states are shown as withdrawn when stale; existing scheduler persists
+  that state. Accepted history is distinct from current membership.
+- Answer retention/deletion policy and notification delivery are unresolved
+  product/integration gates. This draft retains private answers in the scoped
+  application row, including terminal states, for review. Do not activate in
+  production before a bounded retention and data-deletion policy is agreed.
+
+## Model / concurrency
+One bounded private row per event/member: `application.v1:<eventId>:<actorId>`.
+Stable pair identity, monotonic revision, policyRevision, status, question and
+answer snapshots, bounded request fingerprints, decision metadata. No extra
+channels, roles, table or scheduler job. Event has an additive policy revision.
+Application submission, withdrawal, and decline use compare-and-set across
+the event and application (and occurrence when relevant). Acceptance extends
+the existing EventService.update transaction with the application row, existing
+event/occurrence checks, roster token and effect claim. It adds membership and
+future-session participation atomically; reconciliation uses the same resourceKey
+and occurrence keys. Existing resource reconciliation failure remains retryable
+via the scheduler and verified effect-claim recovery; accepted means domain
+admission, not confirmed Discord delivery.
+
+## Candidate public API handoff
+All actor-bound operations use trusted ctx.actor_id and ctx.storage; no actor,
+guild, manager or admin flag accepted from payload. New management IDs:
+- event-manager.application-preview.v1: eventId, optional answers; returns
+  name, eventRevision, questions, normalized answers if supplied.
+- event-manager.application-submit.v1: eventId, eventRevision, requestId, answers.
+- event-manager.application-get.v1: eventId, own details only.
+- event-manager.application-mine.v1: own summaries, no answer text.
+- event-manager.application-list.v1: eventId, after cursor, limit (1–25); current
+  owner only, returns private details and eventRevision, capacity, members.
+- event-manager.application-review.v1: eventId, memberId, eventRevision,
+  revision (application), accept boolean. Private decision status,
+  synchronizationPending; notificationPending is not delivery.
+- event-manager.application-withdraw.v1: eventId, revision (application).
+
+Create/validate/update/get remain version 1 and accept additive config fields.
+Old edit payloads omitting the new fields preserve opt-in mode/questions.
+No general schema editor field is added yet: do not expose an unsupported
+mode through an older generic Host. Host must negotiate capability by manifest
+contracts, adapt compact Builder/Edit/Preview, and preserve fields. Never
+configure application_required through an unpaired Host.
+
+## Host / SDK handoff (Mainchat)
+1. Use existing trusted actor and guild context; re-check current guild
+   membership, current owner and live event revision on every action. Use
+   current readiness/public-event policy and existing visibility rules.
+   Private invite flow presents Apply (not direct Accept). For legacy code,
+   preserve Direct Join and never use code as an application bypass.
+2. Public card and all Join surfaces render Apply for unregistered users of
+   application events; accepted users retain existing leave/session controls.
+   Older hosts receive a safe refusal from the Skill. Keep public posts free of
+   answer/status/member application details. No extra permanent channels.
+3. Private ephemeral Apply wizard: questions -> Preview -> Confirm, stable
+   request ID; Cancel/Back without mutation. Private My Events/My Applications
+   status and Withdraw. Host-only paged review with current revisions, explicit
+   confirmation; old host loses review after transfer. Never trust actor from
+   component payload; never expose raw IDs in normal UX.
+4. Existing SDK DiscordPort has no DM delivery method. Host can deliver
+   privacy-safe decisions through an explicitly reviewed adapter, using only
+   verified same-guild member, no answers or mentions; status remains accessible
+   if DM blocked. Add reviewed durable receipt/redrive contract if reliable
+   notification is required; no new capability in this draft. Never report
+   notificationPending as delivered. Reuse existing Host resource reconcile
+   and public card sync after acceptance; distinguish saved membership from
+   pending Discord synchronization. No new resource identity or rights grant.
+5. Check every member/manager path (compact card, /lfg join, invites, join code,
+   occurrence editor, attendance, generic management/Web) and privacy/tenant
+   routing. Keep old Host and Skill pairing until reviewed. Host-side tests
+   must verify effective Discord access, private UI and stale callbacks.
+6. Agree recurring application scope, invitation behavior, decline/reapply,
+   answer retention, notification semantics and existing member behavior before
+   integration. Do not implement official events, XP, Event Team or brackets.
+
+## Migration and rollback
+Existing event/occurrence keys and schema unchanged; omitted mode is Direct Join,
+no bulk migration. Only new opt-in events gain policy metadata and application rows.
+Legacy import stays unchanged. Test exact paired installed wheel and restore.
+Older 0.1.5 ignores application rows and cannot parse opt-in config, so do not
+downgrade against an upgraded writable store. Use matching pre-upgrade backup
+only after reviewing subsequent domain/resource effects; otherwise fix forward
+or design a reviewed lossless reverse migration. Never erase answers/history or
+remove membership to make rollback convenient. Keep all existing backups.
+
+## Manual Discord acceptance (only Mainchat-controlled Staging)
+- Two independent member accounts, host and unrelated user; verify both direct
+  public/private and recurring flows before and after upgrade.
+- Create public application event, zero/required/optional questions, Back/Cancel,
+  Preview/Confirm; duplicate click and stale forms, no public answer leakage.
+- Pending user has no participant access; second unrelated member cannot read
+  responses; owner-only private review; accept/decline/withdraw, full and
+  competing approval, retry, host transfer and permissions after leave.
+- Private event: no visibility/access without valid invitation; revoked/expired
+  invitation must not admit; old Accept, Join and code do not bypass approval.
+- Verify identical area/card/voice keys, no duplicate registration after
+  restart or failed Discord synchronization; DM blocked fallback to status.
+- Edit terms, change mode, pause, delete, 72h cleanup; validate old interactions
+  and history, no unrelated resources altered. Verify a separate tenant cannot
+  discover or mutate applications. Restore from matching backup offline.
+- Repeat full installed-wheel Host/SDK matrix and review exact candidate hashes.
+  No release, live deployment or acceptance is authorized by this draft.
+
+## Evidence and limitations
+New offline tests are proposed in tests/test_applications.py. Existing CI
+uses published checksum-pinned SDK, Python 3.12/3.14 and immutable Host checkout.
+CI status must be read from this PR's exact head. No manual Discord tests run.
+Do not declare PHASE_3_READY_FOR_INTEGRATION until all independent gates pass
+and remaining decisions/paired Host work are explicitly reviewed.

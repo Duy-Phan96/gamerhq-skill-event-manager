@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from skill_runtime import ManagementConflictError
 from .domain import EventConfig, integer, member_ids
+from .application_policy import DIRECT_JOIN, requires_application, terms
 
 ID = re.compile(r"^[a-zA-Z0-9-]{1,64}$")
 SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
@@ -93,9 +94,20 @@ class EventService:
         return EventConfig.parse(config)
 
     async def validate(self, payload, *, require_future=True):
-        config = self.draft(payload)
         event_id = payload.get("eventId")
         existing = await self.get(event_id) if event_id else None
+        payload = dict(payload)
+        if existing:
+            previous = existing["config"]
+            if "participationMode" not in payload and "participationMode" in previous:
+                payload["participationMode"] = previous["participationMode"]
+            if ("applicationQuestions" not in payload and
+                    payload.get("participationMode") != DIRECT_JOIN and "applicationQuestions" in previous):
+                payload["applicationQuestions"] = previous["applicationQuestions"]
+        config = self.draft(payload)
+        if requires_application(config.to_dict()) and existing and any(
+                key in existing for key in ("legacy", "legacyEventIds", "legacyRecurrence")):
+            raise ValueError("Applications are not available for imported events.")
         if require_future and existing is None and config.kind == "once" and config.preview(self.clock())["nextOccurrence"] is None:
             raise ValueError("A new one-time event must start in the future.")
         def ids(value):
@@ -156,6 +168,8 @@ class EventService:
         fingerprint = self.creation_fingerprint(validated)
         invitation_ttl = validated["invitationTtlHours"]
         now = self.clock()
+        if requires_application(validated["config"]) and set(validated["members"]) - {payload.get("ownerId")}:
+            raise ValueError("New participants must apply.")
         event = {"id": event_id, "revision": 1, "status": "active", "config": validated["config"],
                  "members": validated["members"], "invited": validated["invited"],
                  "invitationTtlHours": invitation_ttl,
@@ -165,6 +179,10 @@ class EventService:
         if payload.get("ownerId") is not None:
             event["ownerId"] = member_ids([payload["ownerId"]])[0]
             event["createdBy"] = event["ownerId"]
+        if requires_application(event["config"]):
+            if not event.get("ownerId"):
+                raise ValueError("Application events require a host.")
+            event["applicationPolicyRevision"] = 1
         order = ([event["ownerId"]] if event.get("ownerId") else []) + list(self.supplied_order(payload.get("members", [])))
         event["enrollmentOrder"] = self.enrollment_order(event, event["members"], order)
         if existing or not await self.storage.compare_and_set(self.key(event_id), None, event):
@@ -186,8 +204,10 @@ class EventService:
             raise ManagementConflictError("Event already exists.")
         return self.present(event)
 
-    async def update(self, payload, *, accepting_invitee=None):
+    async def update(self, payload, *, accepting_invitee=None, application_acceptance=None, expected_event=None):
         before = await self.refresh_invitations(await self.get(payload["eventId"]))
+        if expected_event is not None and before != expected_event:
+            raise ManagementConflictError("Event changed. Reopen applications.")
         if before["status"] == "deleted":
             raise ValueError("Deleted events cannot be edited.")
         if type(payload.get("revision")) is not int or payload["revision"] != before["revision"]:
@@ -202,6 +222,11 @@ class EventService:
                  "config": validated["config"], "members": validated["members"], "invited": validated["invited"],
                  "invitationTtlHours": invitation_ttl,
                  "invitationExpiresAt": {user: prior_expiries.get(user, expiry) for user in validated["invited"]}}
+        if (requires_application(after["config"]) or "applicationPolicyRevision" in before) and (
+                terms(after["config"]) != terms(before["config"])):
+            after["applicationPolicyRevision"] = after["revision"]
+        if requires_application(after["config"]) and not after.get("ownerId"):
+            raise ValueError("Application events require a host.")
         changed_schedule = payload.get("convertLegacySchedule") is True or any(
             after["config"][key] != before["config"][key] for key in SCHEDULE_FIELDS)
         if changed_schedule:
@@ -213,6 +238,21 @@ class EventService:
         writes = {self.key(before["id"]): after, **self.change_record(before)}
         added = set(after["members"]) - set(before["members"])
         removed = set(before["members"]) - set(after["members"])
+        applicant = None
+        if application_acceptance is not None:
+            app_key, app_before, app_after = application_acceptance
+            applicant = app_before["memberId"]
+            if (not requires_application(after["config"]) or before["status"] != "active"
+                    or before.get("ownerId") != app_after["decidedBy"]
+                    or before.get("applicationPolicyRevision") != app_before["policyRevision"]
+                    or app_before["status"] != "pending" or app_after["status"] != "accepted"
+                    or added != {applicant} or removed
+                    or EventConfig.parse(after["config"]).first_instant() <= self.clock()):
+                raise ManagementConflictError("The application or event changed. Reopen applications.")
+            checks[app_key] = app_before
+            writes[app_key] = app_after
+        elif requires_application(after["config"]) and added:
+            raise ValueError("New participants must apply.")
         prior_eligible = set(before["members"]) | set(before.get("enrollmentOrder", ()))
         prior_eligible.update(user for row in await self.occurrences(before["id"])
                               if row["status"] in ("scheduled", "active") for user in row["participants"])
@@ -225,10 +265,15 @@ class EventService:
         if added or removed or changed_schedule:
             for row in await self.occurrences(before["id"]):
                 dormant = row["status"] == "cancelled" and row.get("cancellationReason") == "schedule_changed"
+                if applicant is not None and row["startAt"] == EventConfig.parse(after["config"]).first_instant() and not (
+                        row["status"] == "scheduled" and row["startAt"] > self.clock()):
+                    raise ValueError("This event is no longer accepting applications.")
                 if (row["status"] != "scheduled" and not dormant) or row["startAt"] <= self.clock():
                     continue
                 exceptions = set(row.get("optOut", ()))
                 exceptions.update(str(item["user_id"]) for item in row.get("legacyMembers", ()) if item.get("status") == "excluded")
+                if applicant is not None:
+                    exceptions.discard(applicant)
                 participants = (set(row["participants"]) - removed) | (added - exceptions)
                 if changed_schedule:
                     scheduled = row["startAt"] in self.schedule(after, after=row["startAt"] - 1, through=row["startAt"])
@@ -237,6 +282,8 @@ class EventService:
                 if scheduled and len(participants) > after["config"]["maxPlayers"]:
                     raise ValueError("A future session is full. Raise the player limit or free a slot before adding members.")
                 updated = {**row, "participants": sorted(participants)}
+                if applicant is not None and applicant in row.get("optOut", ()):
+                    updated["optOut"] = sorted(set(row["optOut"]) - {applicant})
                 if scheduled:
                     updated["status"] = "scheduled"
                     updated["configSnapshot"] = after["config"]
@@ -248,6 +295,8 @@ class EventService:
                 key = "occurrence.v2:" + row["id"]
                 checks[key] = row
                 writes[key] = {**updated, "revision": row["revision"] + 1}
+        if applicant is not None and EventConfig.parse(after["config"]).first_instant() <= self.clock():
+            raise ValueError("This event is no longer accepting applications.")
         if accepting_invitee is not None and accepting_invitee not in self.pending_invitee_ids(before):
             raise ManagementConflictError("The invitation expired. Reopen your invitations.")
         if not await self.storage.transact(checks=checks, writes=writes):
@@ -507,6 +556,8 @@ class EventService:
             raise ManagementConflictError("Occurrence membership changed.")
         if len(members) > event["config"]["maxPlayers"]:
             raise ValueError("This session is full.")
+        if requires_application(event["config"]) and set(members) - set(before["participants"]) - set(event["members"]):
+            raise PermissionError("Apply for this event before joining.")
         if event["status"] != "active" and not (event["status"] == "paused" and set(members) <= set(before["participants"])):
             raise ValueError("This event is currently paused. Ask the host to resume it.")
         excluded = {str(row["user_id"]) for row in before.get("legacyMembers", []) if row.get("status") == "excluded"}
@@ -655,6 +706,8 @@ class EventService:
             return {"state": "resolved", "synchronizationPending": False}
         if type(revision) is not int or revision != event["revision"]:
             raise ManagementConflictError("The invitation changed. Reopen your invitations.")
+        if accept and requires_application(event["config"]):
+            raise ValueError("This event requires an application. Open the event to apply.")
         await self.update({**event["config"], "eventId": event_id, "revision": revision,
             "members": event["members"] + ([actor] if accept else []),
             "invited": [user for user in self.pending_invitee_ids(event) if user != actor]},
@@ -762,6 +815,8 @@ class EventService:
         if action == "leave" and actor not in participants:
             return "You're not registered for this session."
         if action == "join":
+            if requires_application(event["config"]) and actor not in event["members"]:
+                raise PermissionError("Apply for this event before joining.")
             if len(participants) >= event["config"]["maxPlayers"]:
                 raise ValueError("This session is full.")
             participants.add(actor)
