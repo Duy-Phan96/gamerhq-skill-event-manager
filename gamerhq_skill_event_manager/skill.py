@@ -12,6 +12,7 @@ from .domain import DAY_NAMES, member_ids
 from .applications import ApplicationService
 from .application_policy import editor_policy, requires_application
 from .service import DEFAULT_INVITATION_TTL_HOURS, EventService
+from . import official_authority as official
 
 PREFIX = "event-manager."
 OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
@@ -21,7 +22,8 @@ OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "
     "cleanup-list", "cleanup-preview", "cleanup", "delete-retire-preview", "delete-retire",
     "application-preview", "application-submit", "application-get", "application-mine",
     "application-list", "application-review", "application-withdraw",
-    "application-notification-claim", "application-notification-result")
+    "application-notification-claim", "application-notification-result",
+    "official-mine", "official-reassign-preview", "official-reassign")
 APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("application-"))
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
@@ -115,6 +117,22 @@ class EventManagerSkill:
     async def handle(self, ctx, op, payload):
         service = EventService(ctx.storage)
         actor = getattr(ctx, "actor_id", None)
+        if op == "official-mine":
+            await official.require(ctx, official.ORGANIZE)
+            admin = await official.allows(ctx, official.ADMINISTER)
+            return {"events": [{"eventId": event["id"], "name": event["config"]["name"],
+                                "revision": event["revision"], "status": event["status"],
+                                "organizerId": event.get("ownerId"), "visibility": event["config"]["visibility"]}
+                    for event in await service.list() if event.get("official") is True
+                    and (admin or event.get("ownerId") == str(actor))]}
+        if op in ("official-reassign-preview", "official-reassign"):
+            event, organizer = await official.assignment(ctx, service, payload)
+            if op == "official-reassign-preview":
+                return {"eventId": event["id"], "revision": event["revision"],
+                        "organizerId": organizer, "currentOrganizerId": event.get("ownerId")}
+            changed = await service.reassign_official(event["id"], revision=event["revision"],
+                                                      organizer_id=organizer)
+            return {"event": changed, "synchronizationPending": True}
         if op in MEMBER_OPERATIONS:
             if actor is None:
                 raise PermissionError("A signed-in server member is required.")
@@ -124,6 +142,10 @@ class EventManagerSkill:
                 if op == "application-mine":
                     return {"applications": await apps.mine(actor)}
                 event_id = payload["eventId"]
+                if op in ("application-list", "application-review", "application-notification-claim",
+                          "application-notification-result"):
+                    target = await service.get(event_id)
+                    await official.require_manager(ctx, target)
                 if op == "application-preview":
                     return await apps.preview(event_id, actor, answers=payload.get("answers"))
                 if op == "application-submit":
@@ -159,16 +181,24 @@ class EventManagerSkill:
             if op == "attendance-save":
                 return await service.save_attendance(payload["eventId"], actor,
                     revision=payload["revision"], changes=payload["changes"])
+            target = await service.get(payload["eventId"])
+            manager = (await official.manager(ctx, target) if target.get("official") is True
+                       else payload.get("manager") is True)
             return await service.attendance_plan(payload["eventId"], actor, days=payload.get("days", 14),
-                                                 manager=payload.get("manager") is True)
+                                                 manager=manager)
         if op == "describe":
             tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
-            return {"defaultDraft": {"name": "New Event", "kind": "once", "startDate": tomorrow, "localTime": "19:00",
+            result = {"defaultDraft": {"name": "New Event", "kind": "once", "startDate": tomorrow, "localTime": "19:00",
                 "timezone": "UTC", "weekdays": [], "description": "", "game": "", "visibility": "private", "maxPlayers": 5,
                 "durationMinutes": 120, "voiceEnabled": False, "voiceLeadMinutes": 15, "voiceOpenLeadMinutes": 15,
                 "remindersEnabled": False, "chatEnabled": True,
                 "members": "", "invited": "", "convertLegacySchedule": False},
                 "participationPolicy": editor_policy()}
+            if await official.allows(ctx, official.ORGANIZE):
+                result["officialPolicy"] = {"version": 1, "field": "official",
+                                            "canCreate": True,
+                                            "canReassign": await official.allows(ctx, official.ADMINISTER)}
+            return result
         if op == "migrate-plan":
             from .import_v1 import build_import
             return build_import(payload["snapshot"], guild_id=ctx.guild_id, decisions=payload.get("decisions"), now=service.clock())
@@ -198,9 +228,10 @@ class EventManagerSkill:
             return await ctx.storage.get("legacy-reference.v1:" + str(int(payload["legacyEventId"]))) or {}
         if op == "cleanup-list":
             return {"events": [event for event in await service.list(include_deleted=True)
-                               if service.retained_native_area(event)]}
+                               if service.retained_native_area(event)
+                               and (event.get("official") is not True or await official.allows(ctx, official.ADMINISTER))]}
         if op == "list":
-            events = await service.list()
+            events = [event for event in await service.list() if await official.visible(ctx, service, event)]
             occurrences = []
             for index, event in enumerate(events):
                 rows = await service.occurrences(event["id"])
@@ -213,6 +244,10 @@ class EventManagerSkill:
         if op.startswith("occurrences-"):
             event_id, stamp = str(payload["occurrenceId"]).rsplit(":", 1)
             event = await service.get(event_id)
+            if op == "occurrences-get":
+                await official.require_visible(ctx, service, event)
+            else:
+                await official.require_manager(ctx, event)
             row = next((row for row in await service.occurrences(event_id) if row["startAt"] == int(stamp)), None)
             if row is None:
                 raise ValueError("Occurrence does not exist in this tenant.")
@@ -223,7 +258,8 @@ class EventManagerSkill:
                     raise ValueError("This session has already ended.")
                 return {"revision": row["revision"], "retention": "The event, future sessions, chat and attendance history will be kept."}
             if op == "occurrences-delete":
-                return {"occurrence": await service.transition(event_id, int(stamp), "cancelled", revision=payload["revision"]),
+                return {"occurrence": await service.transition(event_id, int(stamp), "cancelled", revision=payload["revision"],
+                    event_revision=event["revision"] if event.get("official") is True else None),
                         "synchronizationPending": True}
             raw = payload.get("participants", [])
             members = member_ids([part.strip() for part in raw.split(",") if part.strip()] if isinstance(raw, str) else raw)
@@ -235,25 +271,46 @@ class EventManagerSkill:
                 if requires_application(event["config"]):
                     service.revise_participation(event, row, members, payload["revision"])
                 return {"summary": f"{len(members)} participants for this occurrence; other occurrences remain unchanged."}
-            return {"occurrence": await service.participate(event_id, int(stamp), members, revision=payload["revision"]), "synchronizationPending": True}
+            return {"occurrence": await service.participate(event_id, int(stamp), members, revision=payload["revision"],
+                    expected_event=event if event.get("official") is True else None), "synchronizationPending": True}
         if op == "validate":
+            payload, classification, _ = await official.editor_payload(ctx, service, op, payload)
             if actor is not None and not payload.get("eventId"):
                 payload = {**payload, "ownerId": str(actor)}
-            return await service.validate(await consent_payload(service, payload))
+            result = await service.validate(await consent_payload(service, payload))
+            if classification:
+                result["official"] = True
+            return result
         if op == "create":
             if not payload.get("requestId"):
                 raise ValueError("Creation requires a stable requestId for safe retries.")
-            payload = dict(payload)
+            payload, classification, _ = await official.editor_payload(ctx, service, op, payload)
             if actor is not None:
                 payload["ownerId"] = str(actor)
             event = await service.create(await consent_payload(service, payload),
-                                         legacy_retry_payload=payload if actor is None else None)
+                                         legacy_retry_payload=payload if actor is None else None,
+                                         official=classification)
             await service.materialize(event["id"])
             return {"event": event, "synchronizationPending": True}
         if op == "update":
-            event = await service.update(await consent_payload(service, payload))
+            payload, classification, existing = await official.editor_payload(ctx, service, op, payload)
+            event = await service.update(await consent_payload(service, payload),
+                                         expected_event=existing if classification else None)
             return {"event": event, "synchronizationPending": True}
         event = await service.get(payload["eventId"])
+        if event.get("official") is True:
+            if op in ("get", "history"):
+                await official.require_visible(ctx, service, event)
+            elif op == "reconcile":
+                # Trusted Host projection recovery remains actorless. Member
+                # calls require current visibility; departed private members
+                # reconcile through the Host's trusted continuation.
+                await official.require_visible(ctx, service, event)
+            elif op not in ("attendance",):
+                if op in ("cleanup", "cleanup-preview"):
+                    await official.require(ctx, official.ADMINISTER)
+                else:
+                    await official.require_manager(ctx, event)
         if op == "get":
             # Editable fields are flat; returned state retains separate mappings.
             event = await service.refresh_invitations(event)
@@ -267,6 +324,8 @@ class EventManagerSkill:
                 "guildId": str(ctx.guild_id) if hasattr(ctx, "guild_id") else None}
             history = await service.history(event["id"])
             result["state"] = service.present(event, occurrences=history["occurrences"])
+            if event.get("official") is True:
+                result["event"]["official"] = True
             result["history"] = {"occurrences": history["occurrences"][-50:], "changes": history["changes"][-20:],
                 "truncated": len(history["occurrences"]) > 50 or len(history["changes"]) > 20}
             return result
@@ -283,9 +342,12 @@ class EventManagerSkill:
             return {"message": await service.attendance_action(event["id"], str(actor), payload["action"],
                 start_at=payload.get("startAt"), revision=payload.get("revision"))}
         if op == "participate":
-            return {"occurrence": await service.participate(event["id"], payload["startAt"], payload["members"], revision=payload["revision"])}
+            return {"occurrence": await service.participate(event["id"], payload["startAt"], payload["members"],
+                    revision=payload["revision"], expected_event=event if event.get("official") is True else None)}
         if op == "transition":
-            return {"occurrence": await service.transition(event["id"], payload["startAt"], payload["status"], revision=payload["revision"], attendance=payload.get("attendance"))}
+            return {"occurrence": await service.transition(event["id"], payload["startAt"], payload["status"],
+                    revision=payload["revision"], attendance=payload.get("attendance"),
+                    event_revision=event["revision"] if event.get("official") is True else None)}
         if op == "reconcile":
             if ctx.resources is None:
                 raise ValueError("Host managed resources are unavailable.")

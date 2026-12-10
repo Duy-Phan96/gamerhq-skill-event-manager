@@ -66,3 +66,34 @@ versions, conformance, packaging and installed-wheel Host CI. Live staging
 privacy/role revocation, restart, backup and rollback acceptance are separate.
 Do not downgrade to a Skill that ignores official metadata or transfers official
 ownership automatically after enabling the feature. No Phase 5 XP grant.
+
+## Paired authorization candidate (supersedes foundation-only API status)
+
+Host source PR #460 commit `338486fa6cbc1b8a5a2a23d2e9c67e122daac1ec`
+proposes optional `SkillContext.management_authority`, bound to an active
+trusted management invocation. Policy IDs `event-manager.official.organize.v1`
+and `event-manager.official.administer.v1`; subject eligibility only after
+Host administrator authorization. Old SDK missing port or actorless user
+writes fail closed. No SDK release or capability grant has occurred.
+
+Existing describe adds officialPolicy only for authorized actors; existing
+validate/create accept boolean official after authorization. Update/validate
+of existing event preserves immutable classification, requires current official
+manager, and uses existing optimistic concurrency. Generic management writes,
+occurrence writes, Phase 3 host review/notification and private official reads
+are gated. Member attendance/application/invitations retain existing domain
+consent checks; attendance-plan ignores client manager flag for official events.
+Actorless list/get/history/reconcile remain trusted Host projections only,
+not exposed to unauthenticated member clients. Paired Host must review every
+transport, especially reconcile after private departure (use trusted projection
+continuation, not actor-supplied impersonation).
+
+New additive contracts `official-mine.v1` (current organizer own, admin all;
+summary only), `official-reassign-preview.v1` and `official-reassign.v1`
+(eventId, revision, organizerId as canonical decimal string; administrator
+and current eligible already admitted target; stable event identity). No
+public form or Web activation until paired UI/transport, released SDK bytes,
+exact installed-wheel integration and approved live acceptance. Authority is
+rechecked before each operation; Discord role changes cannot be atomic with
+Skill storage and need staging race/role-revocation tests. Keep Phase 3 owner-only
+application semantics. No new scheduler or XP grant.

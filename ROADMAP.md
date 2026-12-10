@@ -52,3 +52,7 @@ Internal canonical classification and revision-checked organizer assignment
 foundation in development. No public activation or new management contract.
 See [official event handoff](OFFICIAL_EVENTS_HANDOFF.md) for trusted authority,
 compatibility, Host adapter and release gates.
+
+Paired official management source contracts added; Host SDK release and
+Event Builder/dashboard adapter, exact paired integration and live acceptance
+remain pending. No new user commands or deployment.

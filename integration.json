@@ -285,10 +285,12 @@
     "base": "8744b9f1bc4ba6aa5878ea94bc538062bcd9d534",
     "hostRecruitmentPR": "https://github.com/Duy-Phan96/GamerHQ/pull/460",
     "hostRC20PR": "https://github.com/Duy-Phan96/GamerHQ/pull/457",
-    "status": "INTERNAL_DOMAIN_FOUNDATION_CI_PENDING",
+    "status": "PAIRED_AUTHORITY_SOURCE_CI_PENDING",
     "publicActivation": false,
     "liveAcceptanceComplete": false,
     "productionApproved": false,
-    "requiredCompanion": "Reviewed trusted actor authority contract and paired Host adapter; no new SDK capability in foundation"
+    "requiredCompanion": "Reviewed/released additive SDK authority port, Host builder/dashboard/transport adapter and exact paired wheel qualification",
+    "hostAuthoritySource": "338486fa6cbc1b8a5a2a23d2e9c67e122daac1ec",
+    "internalFoundationCI": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/actions/runs/48577975170"
   }
 }
