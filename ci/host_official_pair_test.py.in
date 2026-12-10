@@ -1,0 +1,109 @@
+"""Host-side fixture copied into exact public Host checkout by private CI.
+
+Uses installed Skill and SDK public contracts, synthetic Discord membership,
+and independent temporary tenant DBs. No Gateway, no release, no live state.
+"""
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import discord
+import pytest
+
+from database import db, tenants
+from hosts.gamerhq.skill_packages import load_external_skill_packages
+from hosts.gamerhq.skill_runtime import GamerHQSkillRuntime
+from services import team_recruitment_roles as roles
+from skill_runtime.runtime.management_router import SkillManagementError
+
+
+def test_paired_official_actor_authority_and_tenant_isolation(tmp_path):
+    async def scenario():
+        def guild_for(ident, owner):
+            guild = SimpleNamespace(id=ident, owner_id=owner)
+            members = {
+                uid: SimpleNamespace(id=uid, guild=guild, bot=False,
+                    guild_permissions=discord.Permissions.none(), roles=[])
+                for uid in (10, 30, 40, 99)
+            }
+            guild.fetch_member = AsyncMock(side_effect=members.__getitem__)
+            guild.get_member = members.get
+            return guild, members
+
+        first, members = guild_for(1, 10)
+        second, other_members = guild_for(2, 99)
+        guilds = {1: first, 2: second}
+        role = SimpleNamespace(id=90)
+        signature = {"role_id": 90, "permissions": 0}
+        members[30].roles.append(role)
+        bot = SimpleNamespace(guilds=list(guilds.values()), get_guild=guilds.get)
+        t1 = tenants.GuildTenant(1, tmp_path / "tenant-one.db")
+        t2 = tenants.GuildTenant(2, tmp_path / "tenant-two.db")
+        with patch.object(db, "DB_PATH", tmp_path / "runtime.db"), \
+                patch.object(roles, "inspect_role", new=AsyncMock(return_value=(role, signature))):
+            db.init_db()
+            runtime = GamerHQSkillRuntime(bot)
+            try:
+                loaded = load_external_skill_packages(runtime, ("event-manager",))
+                assert loaded.loaded == ("event-manager",) and not loaded.unavailable
+                await runtime.register_all()
+
+                async def call(guild_id, actor, operation, payload):
+                    return await runtime.call_management(guild_id=guild_id, skill_id="event-manager",
+                        contract_id=f"event-manager.{operation}.v1", payload=payload, actor_id=actor)
+
+                async def denied(guild_id, actor, operation, payload):
+                    with pytest.raises(SkillManagementError) as caught:
+                        await call(guild_id, actor, operation, payload)
+                    assert isinstance(caught.value.__cause__, PermissionError), caught.value
+
+                with tenants._bind(t1):
+                    db.init_db()
+                    await runtime.install_skill(guild_id=1, skill_id="event-manager")
+                    db.set_setting(roles.key(first, roles.EVENT), json.dumps(signature))
+                    assert "officialPolicy" not in await call(1, 40, "describe", {})
+                    assert (await call(1, 10, "describe", {}))["officialPolicy"]["canReassign"]
+                    policy = (await call(1, 30, "describe", {}))["officialPolicy"]
+                    assert policy["canCreate"] and not policy["canReassign"]
+                    draft = {**(await call(1, 30, "describe", {}))["defaultDraft"],
+                             "name": "Official raid", "kind": "once", "weekdays": [],
+                             "visibility": "private", "official": True,
+                             "chatEnabled": False, "voiceEnabled": False, "requestId": "official-pair"}
+                    await denied(1, 40, "create", draft)
+                    await denied(1, None, "create", draft)
+                    assert (await call(1, 30, "validate", draft))["official"] is True
+                    members[30].roles.clear()
+                    await denied(1, 30, "create", draft)
+                    members[30].roles.append(role)
+                    created = (await call(1, 30, "create", draft))["event"]
+                    eid = created["id"]
+                    assert created["official"] is True and created["ownerId"] == "30"
+                    assert (await call(1, 30, "get", {"eventId": eid}))["state"]["canManageOfficial"]
+                    await denied(1, 40, "get", {"eventId": eid})
+                    assert not (await call(1, 40, "list", {}))["events"]
+                    members[30].roles.clear()
+                    state = (await call(1, 30, "get", {"eventId": eid}))["state"]
+                    assert not state["canManageOfficial"]
+                    await denied(1, 30, "set-active", {"eventId": eid, "revision": state["revision"], "active": False})
+                    await denied(1, 30, "official-mine", {})
+                    assert (await call(1, 10, "official-mine", {}))["events"][0]["eventId"] == eid
+                    assert (await runtime.context(1, "event-manager")).management_authority is None
+                    with pytest.raises(PermissionError):
+                        await call(2, 99, "list", {})
+                with tenants._bind(t2):
+                    db.init_db()
+                    await runtime.install_skill(guild_id=2, skill_id="event-manager")
+                    assert not (await call(2, 99, "list", {}))["events"]
+                    assert "officialPolicy" not in await call(2, 30, "describe", {})
+                    await denied(2, 30, "create", draft)
+                    ordinary = {k: v for k, v in draft.items() if k != "official"}
+                    result = await call(2, 40, "create", ordinary)
+                    assert result["event"].get("official") is not True
+                with tenants._bind(t1):
+                    assert len((await call(1, None, "list", {}))["events"]) == 1
+                    assert (await call(1, None, "get", {"eventId": eid}))["state"]["official"] is True
+                assert t1.database != t2.database
+            finally:
+                await runtime.close()
+    asyncio.run(scenario())

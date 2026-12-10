@@ -104,3 +104,19 @@ Host policy, are never persisted or accepted as authority, and are omitted
 from actorless projections. They allow the existing Host UI to hide controls
 for revoked/unassigned organizers. Every mutation still repeats authority
 checks; neither hint is a caller credential.
+
+## Exact paired offline gate (candidate only)
+
+Independent PR-only read-only workflow `.github/workflows/official-pair.yml`
+builds the SDK from the isolated Host qualification snapshot `ae36170fe727d417a7d40a96bc11c6b03299055a`
+and the Skill from the exact PR head, installs both candidate wheels and
+runs Host-side tests under Python 3.12 and 3.14. Host fixture is copied into
+the checked-out Host test directory, not included in the portable Skill.
+The paired test uses distinct synthetic tenant DBs, real runtime dispatch,
+role revocation after preview, forged/actorless denial and private event
+visibility. Only the Discord role inspection boundary is simulated; no live
+permissions or resources are changed. Workflow has no release/tag trigger,
+write permission or publication step. Candidate wheel bytes have existing
+unreleased version labels; evidence includes exact source SHAs and wheel
+hashes, not a released package identity. Actual successor and independently
+versioned release acceptance remain separate.

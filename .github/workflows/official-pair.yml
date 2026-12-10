@@ -1,0 +1,91 @@
+name: Official Events paired offline qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/official-pair.yml'
+      - 'ci/host_official_pair_test.py.in'
+      - 'gamerhq_skill_event_manager/**'
+permissions:
+  contents: read
+jobs:
+  paired-offline:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
+    env:
+      HOST_COMMIT: ae36170fe727d417a7d40a96bc11c6b03299055a
+      HOST_BASE: 2a33a91cd259af3327b069d17b5d13a323db0010
+      SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build exact offline candidate wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SKILL_SOURCE_HEAD"
+          git clone --no-checkout https://github.com/Duy-Phan96/GamerHQ.git public-host
+          git -C public-host checkout --detach "$HOST_COMMIT"
+          test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
+          git -C public-host diff --check "$HOST_BASE" "$HOST_COMMIT"
+          python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
+          mkdir -p "$RUNNER_TEMP/official-pair/sdk" "$RUNNER_TEMP/official-pair/skill"
+          python -m pip wheel --no-deps --no-build-isolation ./public-host --wheel-dir "$RUNNER_TEMP/official-pair/sdk"
+          python -m pip wheel --no-deps --no-build-isolation . --wheel-dir "$RUNNER_TEMP/official-pair/skill"
+          python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/official-pair/sdk/*.whl "$RUNNER_TEMP"/official-pair/skill/*.whl
+          python -m pip check
+          sha256sum "$RUNNER_TEMP"/official-pair/sdk/*.whl "$RUNNER_TEMP"/official-pair/skill/*.whl
+          cp ci/host_official_pair_test.py.in public-host/tests/test_official_pair_candidate.py
+      - name: Run real paired wheel and Host tests (no Gateway)
+        working-directory: public-host
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I - <<'PY'
+          import pathlib, sys
+          import skill_runtime
+          import gamerhq_skill_event_manager
+          from skill_runtime import ManagementActorAuthorityPort
+          from skill_runtime.contracts.context import SkillContext
+          import pytest
+
+          root = pathlib.Path.cwd().resolve()
+          for package in (skill_runtime, gamerhq_skill_event_manager):
+              source = pathlib.Path(package.__file__).resolve()
+              assert not source.is_relative_to(root.parent), source
+              print(package.__name__, source)
+          assert "management_authority" in SkillContext.__dataclass_fields__
+          sys.path.insert(0, str(root))
+          raise SystemExit(pytest.main([
+              "-q", "tests/test_official_pair_candidate.py",
+              "tests/test_management_actor_authority.py", "tests/test_official_event_ui.py",
+              "tests/test_event_manager_candidate.py", "tests/test_event_skill_end_to_end.py",
+              "tests/test_event_skill_discord.py", "tests/test_public_event_cards.py",
+              "tests/test_tickets.py",
+          ]))
+          PY
+      - name: Record exact offline pair
+        if: success()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "official-pair"
+          wheels = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.glob("*/*.whl")}
+          assert len(wheels) == 2
+          record = dict(hostCommit=os.environ["HOST_COMMIT"], skillCommit=os.environ["SKILL_SOURCE_HEAD"],
+                        wheels=wheels, offlinePair="PASS", gatewayStarted=False,
+                        releasePublished=False, productionApproved=False)
+          pathlib.Path("official-pair-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-pair-evidence-${{ matrix.python }}
+          path: official-pair-evidence.json
