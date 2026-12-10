@@ -44,3 +44,11 @@ Draft native one-time application domain, separate from Event Team applications.
 See [phase handoff](EVENT_APPLICATIONS_HANDOFF.md) for private data boundaries,
 public contract proposal, recurring-scope decision, Host adapter, test and
 rollback gates. No deployment or release approval.
+
+
+## Phase 4 — Official Events (Host #459/#463)
+
+Internal canonical classification and revision-checked organizer assignment
+foundation in development. No public activation or new management contract.
+See [official event handoff](OFFICIAL_EVENTS_HANDOFF.md) for trusted authority,
+compatibility, Host adapter and release gates.

@@ -177,12 +177,22 @@ class EventService:
     def supplied_order(value):
         return [part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value
 
-    async def create(self, payload, *, event_id=None, legacy_retry_payload=None):
+    async def create(self, payload, *, event_id=None, legacy_retry_payload=None, official=False):
+        # Internal domain seam only. Public management calls never supply this
+        # keyword; the future authorized Host/Skill contract must own that gate.
+        if type(official) is not bool:
+            raise ValueError("Invalid official event classification.")
+        if official and not payload.get("ownerId"):
+            raise ValueError("Official events require an assigned organizer.")
         supplied_id = event_id or payload.get("requestId")
         event_id = supplied_id or str(uuid.uuid4())
         existing = await self.storage.get(self.key(event_id)) if supplied_id is not None else None
         validated = await self.validate(payload, require_future=existing is None)
         fingerprint = self.creation_fingerprint(validated)
+        if official:
+            # Distinct idempotency namespace while preserving every old
+            # member-event fingerprint and stable resource identity.
+            fingerprint = hashlib.sha256(("official.v1:" + fingerprint).encode()).hexdigest()
         invitation_ttl = validated["invitationTtlHours"]
         now = self.clock()
         event = {"id": event_id, "revision": 1, "status": "active", "config": validated["config"],
@@ -194,6 +204,8 @@ class EventService:
         if payload.get("ownerId") is not None:
             event["ownerId"] = member_ids([payload["ownerId"]])[0]
             event["createdBy"] = event["ownerId"]
+        if official:
+            event["official"] = True
         if requires_application(event["config"]):
             event["applicationPolicyRevision"] = 1
             if event["config"]["visibility"] == "private":
@@ -202,13 +214,15 @@ class EventService:
         event["enrollmentOrder"] = self.enrollment_order(event, event["members"], order)
         if existing or not await self.storage.compare_and_set(self.key(event_id), None, event):
             existing = existing or await self.get(event_id)
-            if supplied_id is not None and existing.get("createdBy", existing.get("ownerId")) == event.get("createdBy", event.get("ownerId")):
+            if (supplied_id is not None
+                    and (existing.get("official") is True) == official
+                    and existing.get("createdBy", existing.get("ownerId")) == event.get("createdBy", event.get("ownerId"))):
                 stored_fingerprint = existing.get("createFingerprint")
                 if stored_fingerprint == fingerprint:
                     return self.present(existing)
                 # Older actorless v1 creates fingerprinted the supplied roster
                 # as members. Match it only for replay of an existing create.
-                if legacy_retry_payload is not None:
+                if not official and legacy_retry_payload is not None:
                     try:
                         legacy = await self.validate(legacy_retry_payload, require_future=False)
                     except ValueError:
@@ -327,6 +341,38 @@ class EventService:
             raise ManagementConflictError("The invitation expired. Reopen your invitations.")
         if not await self.storage.transact(checks=checks, writes=writes):
             raise ManagementConflictError("Concurrent event edit; reload.")
+        return self.present(after)
+
+    async def reassign_official(self, event_id, *, revision, organizer_id):
+        """Internal domain transition; caller must separately prove authority.
+
+        A reviewed organizer must already be a permanent member; assignment
+        must never implicitly admit an applicant or expose a private event.
+        No management contract calls this seam until trusted authorization
+        is reviewed. Keep ownership, membership and application semantics in
+        the existing event model.
+        """
+        before = await self.get(event_id)
+        organizer = member_ids([organizer_id])[0]
+        if before.get("official") is not True or before["status"] == "deleted":
+            raise ValueError("Only a nondeleted official event may be reassigned.")
+        if type(revision) is not int or revision != before["revision"]:
+            raise ManagementConflictError("Event changed. Review organizer assignment again.")
+        if organizer not in before["members"]:
+            raise ValueError("The reviewed organizer must already be an event member.")
+        if organizer in before.get("revokedAccess", ()):
+            raise ValueError("The reviewed organizer has revoked access.")
+        if organizer == before.get("ownerId"):
+            return self.present(before)
+        roster_key = "roster.v2:" + event_id
+        roster = await self.storage.get(roster_key)
+        after = {**before, "ownerId": organizer, "revision": before["revision"] + 1}
+        # Preserve original request identity for old creation retries.
+        after.setdefault("createdBy", before["ownerId"])
+        if not await self.storage.transact(
+                checks={self.key(event_id): before, "effect.v1:" + event_id: None, roster_key: roster},
+                writes={self.key(event_id): after, **self.change_record(before)}):
+            raise ManagementConflictError("Concurrent event change; review organizer assignment again.")
         return self.present(after)
 
     async def set_status(self, event_id, revision, status, *, retire_native=False):
@@ -773,6 +819,10 @@ class EventService:
             if not open_rows and EventConfig.parse(event["config"]).first_instant() <= now:
                 raise ValueError("There is no upcoming session for this event.")
         remaining = eligible - {actor}
+        if event.get("official") is True and owner == actor and remaining:
+            # The normal chronological handover would give an ordinary member
+            # official authority. Require reviewed reassignment first.
+            raise ValueError("Assign another authorized organizer before leaving this official event.")
         order = self.enrollment_order(event, remaining)
         members.discard(actor)
         new_owner = order[0] if owner == actor and order else owner

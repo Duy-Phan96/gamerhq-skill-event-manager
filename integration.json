@@ -278,5 +278,17 @@
       "dm": "single-best-effort-attempt-no-ambiguous-resend",
       "web": "blocked"
     }
+  },
+  "officialEventsFoundation": {
+    "sourceRequest": "Host #459 / #463; owner continuation 2026-12-10",
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/463",
+    "base": "8744b9f1bc4ba6aa5878ea94bc538062bcd9d534",
+    "hostRecruitmentPR": "https://github.com/Duy-Phan96/GamerHQ/pull/460",
+    "hostRC20PR": "https://github.com/Duy-Phan96/GamerHQ/pull/457",
+    "status": "INTERNAL_DOMAIN_FOUNDATION_CI_PENDING",
+    "publicActivation": false,
+    "liveAcceptanceComplete": false,
+    "productionApproved": false,
+    "requiredCompanion": "Reviewed trusted actor authority contract and paired Host adapter; no new SDK capability in foundation"
   }
 }
