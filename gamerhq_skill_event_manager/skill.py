@@ -235,7 +235,7 @@ class EventManagerSkill:
             occurrences = []
             for index, event in enumerate(events):
                 rows = await service.occurrences(event["id"])
-                events[index] = service.present(event, occurrences=rows)
+                events[index] = await official.presentation(ctx, service.present(event, occurrences=rows))
                 for row in rows:
                     occurrences.append({**row, "name": event["config"]["name"] + " · " + datetime.fromtimestamp(row["startAt"], timezone.utc).isoformat()})
             return {"events": events, "occurrences": occurrences}
@@ -323,7 +323,7 @@ class EventManagerSkill:
                 "convertLegacySchedule": False, "id": event["id"], "revision": event["revision"]},
                 "guildId": str(ctx.guild_id) if hasattr(ctx, "guild_id") else None}
             history = await service.history(event["id"])
-            result["state"] = service.present(event, occurrences=history["occurrences"])
+            result["state"] = await official.presentation(ctx, service.present(event, occurrences=history["occurrences"]))
             if event.get("official") is True:
                 result["event"]["official"] = True
             result["history"] = {"occurrences": history["occurrences"][-50:], "changes": history["changes"][-20:],

@@ -97,3 +97,10 @@ exact installed-wheel integration and approved live acceptance. Authority is
 rechecked before each operation; Discord role changes cannot be atomic with
 Skill storage and need staging race/role-revocation tests. Keep Phase 3 owner-only
 application semantics. No new scheduler or XP grant.
+
+Actor-bound list/get presentation now includes canManageOfficial and
+canReassignOfficial on official records only. These hints come from current
+Host policy, are never persisted or accepted as authority, and are omitted
+from actorless projections. They allow the existing Host UI to hide controls
+for revoked/unassigned organizers. Every mutation still repeats authority
+checks; neither hint is a caller credential.

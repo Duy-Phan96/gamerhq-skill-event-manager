@@ -85,3 +85,12 @@ async def assignment(ctx, service, payload):
     await require(ctx, ORGANIZE, subject_id=int(organizer))
     await require(ctx, ADMINISTER)
     return event, organizer
+
+
+async def presentation(ctx, event):
+    """Actor-scoped UI hints; not persisted and never accepted as authority."""
+    if event.get("official") is not True or getattr(ctx, "actor_id", None) is None:
+        return event
+    administrator = await allows(ctx, ADMINISTER)
+    manages = administrator or (str(ctx.actor_id) == event.get("ownerId") and await allows(ctx, ORGANIZE))
+    return {**event, "canManageOfficial": bool(manages), "canReassignOfficial": bool(administrator)}

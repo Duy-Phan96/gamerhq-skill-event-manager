@@ -156,6 +156,13 @@ def test_paired_authority_official_creation_edit_and_role_revocation():
         created = (await skill.handle(authorized, "create", draft))["event"]
         assert created["official"] is True and created["ownerId"] == "100"
         eid = created["id"]
+        owner_state = (await skill.handle(authorized, "get", {"eventId": eid}))["state"]
+        assert owner_state["canManageOfficial"] is True and owner_state["canReassignOfficial"] is False
+        revoked_state = (await skill.handle(denied, "get", {"eventId": eid}))["state"]
+        assert revoked_state["canManageOfficial"] is False
+        system_state = (await skill.handle(SimpleNamespace(storage=storage, actor_id=None), "list", {}))["events"][0]
+        assert "canManageOfficial" not in system_state and "canReassignOfficial" not in system_state
+        assert "canManageOfficial" not in await service_for(storage).get(eid)
         changed = {**created["config"], "eventId": eid, "revision": 1, "name": "New name"}
         with pytest.raises(PermissionError):
             await skill.handle(denied, "update", changed)
