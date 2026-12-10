@@ -234,7 +234,7 @@
     },
     "requiredCompanions": [
       "Host compact Builder, cards, invitations and private application review/status UI",
-      "Host private decision delivery and receipt/redrive policy",
+      "Host existing private DM adapter integration with bounded claim/result; owner approval of best-effort no ambiguous resend policy",
       "Owner review recurring scope, private invite semantics, reapplication and answer retention"
     ],
     "productionApproved": false,

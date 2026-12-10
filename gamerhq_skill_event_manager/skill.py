@@ -20,7 +20,8 @@ OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "
     "attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership",
     "cleanup-list", "cleanup-preview", "cleanup", "delete-retire-preview", "delete-retire",
     "application-preview", "application-submit", "application-get", "application-mine",
-    "application-list", "application-review", "application-withdraw")
+    "application-list", "application-review", "application-withdraw",
+    "application-notification-claim", "application-notification-result")
 APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("application-"))
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
@@ -135,6 +136,12 @@ class EventManagerSkill:
                 if op == "application-review":
                     return await apps.review(event_id, actor, member_id=payload["memberId"],
                         event_revision=payload["eventRevision"], revision=payload["revision"], accept=payload["accept"])
+                if op == "application-notification-claim":
+                    return await apps.claim_notification(event_id, actor, member_id=payload["memberId"],
+                        revision=payload["revision"])
+                if op == "application-notification-result":
+                    return await apps.finish_notification(event_id, actor, member_id=payload["memberId"],
+                        revision=payload["revision"], attempt_id=payload["attemptId"], delivered=payload["delivered"])
                 return await apps.withdraw(event_id, actor, revision=payload["revision"])
             if op == "leave-membership":
                 if type(payload.get("revision")) is not int:

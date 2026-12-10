@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 
 from skill_runtime import ManagementConflictError
 
@@ -11,6 +12,7 @@ from .domain import EventConfig, integer, member_ids
 from .service import ID
 
 MAX_ATTEMPTS = 5
+NOTIFICATION_CLAIM_SECONDS = 120
 
 
 class ApplicationService:
@@ -72,9 +74,13 @@ class ApplicationService:
         closed = self._closed(event, application, row)
         if closed:
             result.update(status="withdrawn", closedReason="event_changed_or_ended")
-        for key in ("decidedAt", "decidedBy", "closedReason", "notificationPending"):
+        for key in ("decidedAt", "decidedBy", "closedReason"):
             if key in application:
                 result[key] = application[key]
+        if application["status"] in ("accepted", "declined"):
+            notification = self._notification_state(application)
+            result.update(notificationState=notification,
+                          notificationPending=notification in ("pending", "claimed"))
         if details:
             pending = application["status"] == "pending" and not closed
             result.update(questions=application["questions"] if pending else [],
@@ -271,7 +277,7 @@ class ApplicationService:
             raise ValueError("This application is no longer pending.")
         occurrence_key, row = await self._open(event, member_id)
         after = self._redacted({**app, "revision": revision + 1, "status": status, "decidedBy": actor,
-                 "decidedAt": self.events.clock(), "decisionEventRevision": event_revision, "notificationPending": True})
+                 "decidedAt": self.events.clock(), "decisionEventRevision": event_revision, "notificationState": "pending"})
         if accept:
             self._capacity(event, row)
             private = event["config"]["visibility"] == "private"
@@ -287,6 +293,63 @@ class ApplicationService:
                                                writes={key: after}):
                 raise ManagementConflictError("Application changed. Reopen applications.")
         return {**self._view(event, after), "synchronizationPending": accept}
+
+    def _notification_state(self, app):
+        # The earlier draft's flag meant pending, not proof of delivery.
+        state = app.get("notificationState", "pending" if app.get("notificationPending") else "unconfirmed")
+        if state == "claimed" and app["notificationAttempt"]["expiresAt"] <= self.events.clock():
+            return "unconfirmed"
+        return state
+
+    async def claim_notification(self, event_id, actor, *, member_id, revision):
+        """One private best-effort attempt per decision, via the existing Host DM adapter."""
+        event = await self._event(event_id, message="Only the current event host can manage applications.")
+        self._host(event, actor)
+        key = self.key(event_id, member_id)
+        app = await self.storage.get(key)
+        if not app:
+            raise ValueError("No application found.")
+        self._revision(revision, app["revision"])
+        if app["status"] not in ("accepted", "declined"):
+            raise ValueError("Only a saved application decision can be notified.")
+        state = self._notification_state(app)
+        if state != "pending":
+            return {"notificationState": state, "sendAuthorized": False}
+        attempt = {"id": uuid.uuid4().hex, "claimedBy": actor,
+                   "expiresAt": self.events.clock() + NOTIFICATION_CLAIM_SECONDS}
+        after = {**app, "notificationState": "claimed", "notificationAttempt": attempt}
+        after.pop("notificationPending", None)
+        if not await self.storage.transact(checks={self.events.key(event_id): event, key: app}, writes={key: after}):
+            raise ManagementConflictError("Application changed. Reopen applications.")
+        # No retry token for a previously claimed send, no answers or title.
+        return {"notificationState": "claimed", "sendAuthorized": True,
+                "eventId": event_id, "memberId": app["memberId"], "revision": revision,
+                "attemptId": attempt["id"], "expiresAt": attempt["expiresAt"]}
+
+    async def finish_notification(self, event_id, actor, *, member_id, revision, attempt_id, delivered):
+        """Record Discord's successful send response, not a read receipt."""
+        if type(delivered) is not bool:
+            raise ValueError("Delivery result must be confirmed or unconfirmed.")
+        event = await self._event(event_id, message="Only the current event host can manage applications.")
+        self._host(event, actor)
+        key = self.key(event_id, member_id)
+        app = await self.storage.get(key)
+        if not app:
+            raise ValueError("No application found.")
+        self._revision(revision, app["revision"])
+        attempt = app.get("notificationAttempt", {})
+        if (app["status"] not in ("accepted", "declined") or not isinstance(attempt_id, str)
+                or attempt.get("id") != attempt_id or attempt.get("claimedBy") != actor):
+            raise ManagementConflictError("Notification attempt changed. Reopen applications.")
+        target = "delivered" if delivered else "unconfirmed"
+        if app.get("notificationState") == target:
+            return {"notificationState": target}
+        if app.get("notificationState") != "claimed":
+            raise ManagementConflictError("Notification result already recorded.")
+        after = {**app, "notificationState": target, "notificationRecordedAt": self.events.clock()}
+        if not await self.storage.transact(checks={self.events.key(event_id): event, key: app}, writes={key: after}):
+            raise ManagementConflictError("Application changed. Reopen applications.")
+        return {"notificationState": target}
 
     async def close_stale(self, event_id):
         """Close stale pending records without touching membership or Discord."""

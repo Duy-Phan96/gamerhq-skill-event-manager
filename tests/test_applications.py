@@ -613,3 +613,147 @@ def test_preview_does_not_return_private_questions_after_invitation_revoked():
         with pytest.raises(PermissionError):
             await apps.preview(event_id, "20")
     run(scenario)
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_decision_notification_claim_result_and_review_retry(accept):
+    async def scenario():
+        service, apps, event_id = await setup()
+        app = await submit(apps, event_id)
+        event = await service.get(event_id)
+        result = await review(apps, event_id, accept=accept)
+        assert result["notificationState"] == "pending" and result["notificationPending"] is True
+        with pytest.raises(PermissionError):
+            await apps.claim_notification(event_id, "20", member_id="20", revision=result["revision"])
+        claim = await apps.claim_notification(event_id, "10", member_id="20", revision=result["revision"])
+        assert claim["sendAuthorized"] is True and claim["memberId"] == "20"
+        assert set(claim) == {"notificationState", "sendAuthorized", "eventId", "memberId", "revision", "attemptId", "expiresAt"}
+        assert "Gold" not in repr(claim)
+        assert (await apps.get(event_id, "20"))["notificationState"] == "claimed"
+        assert "attemptId" not in repr(await apps.list(event_id, "10"))
+        assert "notificationAttempt" not in repr(await apps.get(event_id, "20"))
+        restarted = ApplicationService(EventService(service.storage, clock=lambda: NOW))
+        assert await restarted.claim_notification(event_id, "10", member_id="20", revision=result["revision"]) == {
+            "notificationState": "claimed", "sendAuthorized": False}
+        kwargs = dict(member_id="20", revision=result["revision"], attempt_id=claim["attemptId"], delivered=True)
+        with pytest.raises(PermissionError):
+            await restarted.finish_notification(event_id, "20", **kwargs)
+        assert await restarted.finish_notification(event_id, "10", **kwargs) == {"notificationState": "delivered"}
+        assert await restarted.finish_notification(event_id, "10", **kwargs) == {"notificationState": "delivered"}
+        with pytest.raises(ManagementConflictError):
+            await restarted.finish_notification(event_id, "10", **{**kwargs, "delivered": False})
+        assert await restarted.claim_notification(event_id, "10", member_id="20", revision=result["revision"]) == {
+            "notificationState": "delivered", "sendAuthorized": False}
+        retried = await restarted.review(event_id, "10", member_id="20", event_revision=event["revision"],
+                                         revision=app["revision"], accept=accept)
+        assert retried["notificationState"] == "delivered" and retried["notificationPending"] is False
+        assert retried["revision"] == result["revision"]
+        assert (await service.get(event_id))["members"] == (["10", "20"] if accept else ["10"])
+    run(scenario)
+
+
+def test_lost_notification_claim_or_send_response_does_not_repeat_dm():
+    async def scenario():
+        service, apps, event_id = await setup()
+        await submit(apps, event_id)
+        decision = await review(apps, event_id)
+        claim = await apps.claim_notification(event_id, "10", member_id="20", revision=decision["revision"])
+        service.clock = lambda: claim["expiresAt"]
+        restarted = ApplicationService(service)
+        summary = (await restarted.mine("20"))[0]
+        assert summary["status"] == "accepted"
+        assert summary["notificationState"] == "unconfirmed" and not summary["notificationPending"]
+        assert await restarted.claim_notification(event_id, "10", member_id="20", revision=decision["revision"]) == {
+            "notificationState": "unconfirmed", "sendAuthorized": False}
+        assert await restarted.finish_notification(event_id, "10", member_id="20",
+            revision=decision["revision"], attempt_id=claim["attemptId"], delivered=True) == {"notificationState": "delivered"}
+        assert (await service.occurrences(event_id))[0]["participants"].count("20") == 1
+        assert len(await service.storage.list_keys(prefix="application.v1:")) == 1
+    run(scenario)
+
+
+def test_unconfirmed_notification_never_prevents_private_status_or_reconciliation():
+    async def scenario():
+        service, apps, event_id = await setup(visibility="private", invited=("20",))
+        await submit(apps, event_id)
+        decision = await review(apps, event_id)
+        claim = await apps.claim_notification(event_id, "10", member_id="20", revision=decision["revision"])
+        assert await apps.finish_notification(event_id, "10", member_id="20", revision=decision["revision"],
+            attempt_id=claim["attemptId"], delivered=False) == {"notificationState": "unconfirmed"}
+        assert (await apps.get(event_id, "20"))["status"] == "accepted"
+        resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "100", "messageId": "200"}))
+        await service.reconcile(event_id, resources)
+        assert resources.ensure_area.await_args.kwargs["member_ids"] == (10, 20)
+        assert await apps.claim_notification(event_id, "10", member_id="20", revision=decision["revision"]) == {
+            "notificationState": "unconfirmed", "sendAuthorized": False}
+    run(scenario)
+
+
+def test_notification_claim_rejects_pending_and_stale_callbacks_after_reapply():
+    async def scenario():
+        service, apps, event_id = await setup()
+        app = await submit(apps, event_id)
+        with pytest.raises(ValueError, match="saved application decision"):
+            await apps.claim_notification(event_id, "10", member_id="20", revision=app["revision"])
+        decision = await review(apps, event_id)
+        claim = await apps.claim_notification(event_id, "10", member_id="20", revision=decision["revision"])
+        await service.leave_event(await service.get(event_id), "20")
+        await submit(apps, event_id, request="new")
+        with pytest.raises(ManagementConflictError):
+            await apps.finish_notification(event_id, "10", member_id="20", revision=decision["revision"],
+                                           attempt_id=claim["attemptId"], delivered=True)
+        assert (await apps.get(event_id, "20"))["status"] == "pending"
+        assert "notificationState" not in (await apps.get(event_id, "20"))
+    run(scenario)
+
+
+def test_concurrent_notification_claims_have_only_one_send_authorization():
+    async def scenario():
+        service, apps, event_id = await setup()
+        await submit(apps, event_id)
+        decision = await review(apps, event_id)
+        original = service.storage.transact
+        ready = asyncio.Event()
+        arrivals = 0
+
+        async def race(*, checks, writes):
+            nonlocal arrivals
+            if any(key.startswith("application.v1:") and value.get("notificationState") == "claimed"
+                   for key, value in writes.items()):
+                arrivals += 1
+                if arrivals == 2:
+                    ready.set()
+                await asyncio.wait_for(ready.wait(), timeout=2)
+            return await original(checks=checks, writes=writes)
+
+        service.storage.transact = race
+        results = await asyncio.gather(*[apps.claim_notification(event_id, "10", member_id="20",
+            revision=decision["revision"]) for _ in range(2)], return_exceptions=True)
+        assert arrivals == 2
+        assert sum(isinstance(item, dict) and item["sendAuthorized"] for item in results) == 1
+        assert sum(isinstance(item, ManagementConflictError) for item in results) == 1
+    run(scenario)
+
+
+def test_notification_management_contracts_require_trusted_owner_and_never_payload_actor():
+    from unittest.mock import patch
+    async def scenario():
+        service, apps, event_id = await setup()
+        await submit(apps, event_id)
+        decision = await review(apps, event_id)
+        skill = create_skill()
+        handlers = {}
+        await skill.register(SimpleNamespace(management=SimpleNamespace(expose=lambda name, handler: handlers.update({name: handler})),
+            scheduler=SimpleNamespace(register_handler=lambda *a: None)))
+        claim = handlers["event-manager.application-notification-claim.v1"]
+        receipt = handlers["event-manager.application-notification-result.v1"]
+        payload = {"eventId": event_id, "memberId": "20", "revision": decision["revision"], "actorId": "10"}
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=NOW):
+            for actor in (None, 20, 30):
+                assert (await claim(SimpleNamespace(storage=service.storage, actor_id=actor), payload))["code"] == "forbidden"
+            owner = SimpleNamespace(storage=service.storage, actor_id=10)
+            result = await claim(owner, payload)
+            assert result["sendAuthorized"]
+            assert (await receipt(owner, {**payload, "attemptId": "forged", "delivered": True}))["code"] == "conflict"
+            assert (await receipt(owner, {**payload, "attemptId": result["attemptId"], "delivered": True}))["notificationState"] == "delivered"
+    run(scenario)

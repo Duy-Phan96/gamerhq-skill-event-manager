@@ -7,6 +7,8 @@
 - Redact answers after decisions/withdrawal/stale closure; preserve status.
 - Reuse the existing editor's describe/validate/create/update/get flow, expose
   optional policy metadata, and enforce the same policy during preview/save.
+- Durable best-effort decision notification claim/result on the existing
+  application row; no automatic ambiguous resend, no new scheduler or queue.
 - Additive actor-bound management contracts; paired Host UI and notification
   delivery pending, recurrence/legacy mode intentionally unavailable.
 - No version bump, publication or deployment in this draft.

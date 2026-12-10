@@ -42,7 +42,10 @@ Host RC19 is outside this PR.
   without newer answers. Private reads use bounded check-only atomic storage
   transactions against the event, occurrence and returned application rows. Owner must review this
   retention choice and the overall account/data-deletion policy before rollout.
-  Notification delivery remains a paired Host integration gate.
+  Notification delivery remains a paired Host integration gate. The conservative
+  candidate uses the existing best-effort DM pattern: one claimed attempt per
+  accepted/declined decision, durable outcome and authoritative private status.
+  No automatic resend after an ambiguous response; review that tradeoff.
 
 ## Model / concurrency
 One bounded private row per event/member: `application.v1:<eventId>:<actorId>`.
@@ -72,8 +75,18 @@ guild, manager or admin flag accepted from payload. New management IDs:
   Render one application or a short page in Discord; never show technical cursors.
 - event-manager.application-review.v1: eventId, memberId, eventRevision,
   revision (application), accept boolean. Private decision status,
-  synchronizationPending; notificationPending is not delivery.
+  synchronizationPending; notificationState is pending, claimed, delivered or
+  unconfirmed. notificationPending is a compatibility projection, not delivery.
 - event-manager.application-withdraw.v1: eventId, revision (application).
+- event-manager.application-notification-claim.v1: eventId, memberId, revision.
+  Current owner only, trusted Host adapter continuation. Returns one send
+  authorization with attemptId, exact recipient and expiresAt (120 seconds)
+  or sendAuthorized=false. No answers, event title or DM body.
+- event-manager.application-notification-result.v1: eventId, memberId, revision,
+  attemptId, delivered boolean. Current owner and matching claim only. A
+  successful Discord API response is delivered, not a read receipt; false
+  records unconfirmed. Identical receipt retry is idempotent. No app revision
+  bump for transport metadata, no new event/member/resource or notification row.
 
 Create/validate/update/get remain version 1 and accept additive config fields.
 Old edit payloads omitting the new fields preserve opt-in mode/questions.
@@ -154,14 +167,33 @@ unchanged for Direct Join; extend only the opt-in presentation.
    status and Withdraw. Host-only paged review with current revisions, explicit
    confirmation; old host loses review after transfer. Never trust actor from
    component payload; never expose raw IDs in normal UX.
-4. Existing SDK DiscordPort has no DM delivery method. Host can deliver
-   privacy-safe decisions through an explicitly reviewed adapter, using only
-   verified same-guild member, no answers or mentions; status remains accessible
-   if DM blocked. Add reviewed durable receipt/redrive contract if reliable
-   notification is required; no new capability in this draft. Never report
-   notificationPending as delivered. Reuse existing Host resource reconcile
-   and public card sync after acceptance; distinguish saved membership from
-   pending Discord synchronization. No new resource identity or rights grant.
+4. Existing SDK DiscordPort has no DM delivery method. Reuse the current
+   cogs/event_manager.py:notify_invited pattern (tenant guard, verified member,
+   member.send, no mentions, best-effort failure handling); extend its private
+   delivery helper, not a new notification bot, worker or queue. After the
+   decision is committed, call application-notification-claim as the trusted
+   current owner, verify exact non-bot recipient still belongs to the guild,
+   and if sendAuthorized and the claim has not expired, issue one DM:
+   "Your event application in [guild name] has an update. Open My Events →
+   Applications in the server." Escape guild name; do not include event title,
+   answers, status, raw IDs or mentions. Call application-notification-result
+   with the exact attempt ID and decision revision; true only after successful
+   Discord send, false for rejected/uncertain delivery. Never send again on
+   receipt retry. Do not retry an ambiguous send even if the SDK/Discord
+   response was lost. Claim expiration is unconfirmed, not a new send grant.
+   An untouched pending decision may be claimed from the existing private
+   Manage Applications view after restart. No background DM scan, new
+   scheduler job or separate notification store. Status remains accessible
+   if the recipient blocks DMs or the Host crashes; guild access still
+   requires current membership. A new applicant attempt supersedes old
+   receipts. A host transfer revokes old owner access; an already issued
+   external send cannot be recalled.
+   Reuse existing Host resource reconcile and public card sync after acceptance;
+   execute reconciliation independently of notification success. Report saved
+   membership, Discord synchronization and best-effort DM as separate outcomes.
+   Never report delivery before a successful receipt. No new resource identity
+   or rights grant. No notification on withdrawal or automatic closure in
+   this slice; host reviews pending applications in the existing UI.
 5. Check every member/manager path (compact card, /lfg join, invites, join code,
    occurrence editor, attendance, generic management/Web) and privacy/tenant
    routing. Keep old Host and Skill pairing until reviewed. Host-side tests
@@ -169,7 +201,9 @@ unchanged for Direct Join; extend only the opt-in presentation.
    RC19 hosts/gamerhq/web_platform.py: MEMBER_EVENT_CONTRACTS currently lists
    only existing member event operations. Unlisted management calls go through
    the manager gate (including trusted actorless service operations). Add the
-   seven exact actor-bound application IDs only after review; never wildcard
+   seven member-facing application IDs only after review; keep the two
+   notification claim/result contracts behind the trusted Host adapter, not
+   browser-facing routes or generic member allowlists. Never wildcard
    the prefix or expose general event get/list/create/update to member callers.
    The existing _require_member checks the caller; paired Host must also
    verify applicant is a current non-bot guild member before acceptance and
@@ -206,6 +240,11 @@ remove membership to make rollback convenient. Keep all existing backups.
   invitation must not admit; old Accept, Join and code do not bypass approval.
 - Verify identical area/card/voice keys, no duplicate registration after
   restart or failed Discord synchronization; DM blocked fallback to status.
+  Verify two concurrent claim attempts, lost claim response, crash after send
+  before receipt, expired claim, repeated receipt, non-guild member/bot,
+  owner transfer and stale callback after reapplication. Never send another
+  DM for claimed/delivered/unconfirmed; pending can be recovered in existing
+  Manage Applications. No external send from browser or synthetic tests.
 - Edit terms, change mode, pause, delete, 72h cleanup; validate old interactions
   and history, no unrelated resources altered. Verify a separate tenant cannot
   discover or mutate applications. Restore from matching backup offline.
