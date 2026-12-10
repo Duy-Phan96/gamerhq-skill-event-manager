@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.7 — RC21 qualification candidate
+
+- Add official event classification, authorized organizer management and reviewed reassignment.
+- Require fresh actor-bound Host authority for official operations; missing authority denies.
+- Preserve existing ordinary event applications, privacy, history and Runtime API 1.
+- Pair with published checksum-pinned SDK 0.3.3 and exact Host #469 candidate.
+- Offline candidate only until paired CI, independent release and approved live acceptance.
+
 ## 0.1.6 — RC20 qualification candidate
 
 - Add optional native one-time event applications with private, bounded questions,

@@ -285,12 +285,23 @@
     "base": "8744b9f1bc4ba6aa5878ea94bc538062bcd9d534",
     "hostRecruitmentPR": "https://github.com/Duy-Phan96/GamerHQ/pull/460",
     "hostRC20PR": "https://github.com/Duy-Phan96/GamerHQ/pull/457",
-    "status": "PAIRED_AUTHORITY_SOURCE_CI_PENDING",
+    "status": "PUBLISHED_SDK_PIN_EXACT_RC21_PAIR_PENDING",
     "publicActivation": false,
     "liveAcceptanceComplete": false,
     "productionApproved": false,
     "requiredCompanion": "Reviewed/released additive SDK authority port, Host builder/dashboard/transport adapter and exact paired wheel qualification",
     "hostAuthoritySource": "338486fa6cbc1b8a5a2a23d2e9c67e122daac1ec",
-    "internalFoundationCI": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/actions/runs/48577975170"
+    "internalFoundationCI": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/actions/runs/48577975170",
+    "hostCandidate": "6725c2e17a61ad2fc9be82a3e6198dde412dc4ae",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/469",
+    "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/21",
+    "skillVersion": "0.1.7",
+    "publishedSdkRelease": {
+      "version": "0.3.3",
+      "tag": "skill-sdk-v0.3.3",
+      "reviewedCommit": "77184ebb255b02c72617ad3c282e9f0c17b3108b",
+      "sha256": "5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57",
+      "releaseCI": "https://github.com/Duy-Phan96/GamerHQ/actions/runs/48631146962"
+    }
   }
 }

@@ -5,6 +5,8 @@ on:
       - '.github/workflows/official-pair.yml'
       - 'ci/host_official_pair_test.py.in'
       - 'gamerhq_skill_event_manager/**'
+      - 'pyproject.toml'
+      - 'requirements-ci.txt'
 permissions:
   contents: read
 jobs:
@@ -15,9 +17,10 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: 08401fd3c65719e9e25ad23d55c4c3ace31d086c
+      HOST_COMMIT: 6725c2e17a61ad2fc9be82a3e6198dde412dc4ae
       HOST_BASE: 77d66779ff54a3682a041eb6655b0d9c2f965bd7
-      SDK_SOURCE_COMMIT: 902b83d6d61790439e4b89292d5e1905bf4e5e3a
+      SDK_SOURCE_COMMIT: 77184ebb255b02c72617ad3c282e9f0c17b3108b
+      SDK_WHEEL_SHA256: 5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57
       SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +45,9 @@ jobs:
           python -c "import tomllib; assert tomllib.load(open('$RUNNER_TEMP/official-sdk-source/pyproject.toml', 'rb'))['project']['version'] == '0.3.3'"
           python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
           mkdir -p "$RUNNER_TEMP/official-pair/sdk" "$RUNNER_TEMP/official-pair/skill"
-          python -m pip wheel --no-deps --no-build-isolation "$RUNNER_TEMP/official-sdk-source" --wheel-dir "$RUNNER_TEMP/official-pair/sdk"
+          sdk_requirement=$(grep '^gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/' requirements-ci.txt)
+          python -m pip download --no-deps --dest "$RUNNER_TEMP/official-pair/sdk" "$sdk_requirement"
+          printf '%s  %s\n' "$SDK_WHEEL_SHA256" "$RUNNER_TEMP/official-pair/sdk/gamerhq_skill_sdk-0.3.3-py3-none-any.whl" | sha256sum --check --strict
           python -m pip wheel --no-deps --no-build-isolation . --wheel-dir "$RUNNER_TEMP/official-pair/skill"
           python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/official-pair/sdk/*.whl "$RUNNER_TEMP"/official-pair/skill/*.whl
           python -m pip check
@@ -68,6 +73,7 @@ jobs:
               assert not source.is_relative_to(root.parent), source
               print(package.__name__, source)
           assert version("gamerhq-skill-sdk") == "0.3.3"
+          assert version("gamerhq-skill-event-manager") == "0.1.7"
           assert "management_authority" in SkillContext.__dataclass_fields__
           sys.path.insert(0, str(root))
           raise SystemExit(pytest.main([
@@ -89,7 +95,7 @@ jobs:
           wheels = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.glob("*/*.whl")}
           assert len(wheels) == 2
           record = dict(hostCommit=os.environ["HOST_COMMIT"], skillCommit=os.environ["SKILL_SOURCE_HEAD"],
-                        sdkSourceCommit=os.environ["SDK_SOURCE_COMMIT"], sdkPublished=False,
+                        sdkSourceCommit=os.environ["SDK_SOURCE_COMMIT"], sdkPublished=True,
                         wheels=wheels, offlinePair="PASS", gatewayStarted=False,
                         releasePublished=False, productionApproved=False)
           pathlib.Path("official-pair-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
