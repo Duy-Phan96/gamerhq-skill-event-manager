@@ -26,19 +26,23 @@ Host RC19 is outside this PR.
 - Declined is terminal in this slice. Withdrawn or accepted-but-left may apply
   again with a fresh request, up to five attempts. Existing request replay never
   creates a new application. Review reapplication policy and rate limits.
-- Applications close when the event ends/deletes or materially changes its
-  advertised terms. Pause blocks new submissions and reviews without closing.
-  Pending states are shown as withdrawn when stale; existing scheduler persists
-  that state. Accepted history is distinct from current membership.
-- Answer retention/deletion policy and notification delivery are unresolved
-  product/integration gates. This draft retains private answers in the scoped
-  application row, including terminal states, for review. Do not activate in
-  production before a bounded retention and data-deletion policy is agreed.
+- Applications close when the event ends/deletes, the session is cancelled,
+  a private invitation expires/is revoked, or the advertised terms change.
+  Pause blocks new submissions and reviews without closing. Stale pending
+  records immediately show Withdrawn and hide answers; the existing scheduler
+  persists the closed state. Accepted history is distinct from current membership.
+- Proposed conservative privacy policy: retain answers and question snapshots
+  only while pending; redact on decision, withdrawal and automatic closure.
+  Terminal records keep status, timestamps, actor, revision and bounded opaque
+  request IDs but no answers or answer fingerprints. Owner must review this
+  retention choice and the overall account/data-deletion policy before rollout.
+  Notification delivery remains a paired Host integration gate.
 
 ## Model / concurrency
 One bounded private row per event/member: `application.v1:<eventId>:<actorId>`.
 Stable pair identity, monotonic revision, policyRevision, status, question and
-answer snapshots, bounded request fingerprints, decision metadata. No extra
+answer snapshots while pending, bounded request IDs/fingerprints, decision metadata.
+Terminal records redact answers and fingerprints. No extra
 channels, roles, table or scheduler job. Event has an additive policy revision.
 Application submission, withdrawal, and decline use compare-and-set across
 the event and application (and occurrence when relevant). Acceptance extends
@@ -58,7 +62,8 @@ guild, manager or admin flag accepted from payload. New management IDs:
 - event-manager.application-get.v1: eventId, own details only.
 - event-manager.application-mine.v1: own summaries, no answer text.
 - event-manager.application-list.v1: eventId, after cursor, limit (1–25); current
-  owner only, returns private details and eventRevision, capacity, members.
+  owner only, returns private pending details and eventRevision, capacity, members.
+  Render one application or a short page in Discord; never show technical cursors.
 - event-manager.application-review.v1: eventId, memberId, eventRevision,
   revision (application), accept boolean. Private decision status,
   synchronizationPending; notificationPending is not delivery.
@@ -72,6 +77,16 @@ contracts, adapt compact Builder/Edit/Preview, and preserve fields. Never
 configure application_required through an unpaired Host.
 
 ## Host / SDK handoff (Mainchat)
+Exact RC19 read-only source references (3816966f9d51c6aeff8d5da39ca39e654af9fcae):
+`cogs/event_manager.py` (call, compact builder and navigation),
+`cogs/event_attendance.py` (invitation and private consent UI),
+`services/public_event_cards.py` (public card projection/Join),
+`services/my_event_channels.py` (existing managed My Events projection),
+`hosts/gamerhq/skill_resources.py` (event-manager areas are deliberately private
+even for Public Events; membership-based access),
+`skill_runtime/contracts/context.py` (SDK actor, storage and resource contracts).
+No changes to those files.
+
 1. Use existing trusted actor and guild context; re-check current guild
    membership, current owner and live event revision on every action. Use
    current readiness/public-event policy and existing visibility rules.

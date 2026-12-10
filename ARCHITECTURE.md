@@ -116,3 +116,16 @@ with the legacy write barrier. Finite legacy policies and local start seconds ar
 retained; schedule conversion requires explicit confirmation. Rollback only
 accepts unchanged imported state and verified external effects. No dual-write
 bridge or second permanent Host V2 implementation is allowed.
+
+## Event participation applications (Phase 3 draft)
+
+Direct Join remains the omitted/default policy; opt-in is independent of
+visibility. Native one-time Events can request private application decisions
+through additive actor-bound management contracts. Accepted application,
+permanent membership and the eligible occurrence roster commit atomically
+through the existing revision, roster and effect-claim checks. Pending records
+never grant resource access. Raw answers remain in the private application row
+only while pending, then are redacted; no application answers are copied into
+Event/occurrence state, public posts or change history. The existing scheduler
+closes stale pending records. See [Phase 3 handoff](EVENT_APPLICATIONS_HANDOFF.md)
+for unresolved recurrence semantics, Host integration, migration and rollback.

@@ -6,7 +6,7 @@ import json
 
 from skill_runtime import ManagementConflictError
 
-from .application_policy import answers_for, requires_application
+from .application_policy import MAX_ANSWER_LENGTH, MAX_QUESTIONS, QUESTION_ID, answers_for, requires_application
 from .domain import EventConfig, integer, member_ids
 from .service import ID
 
@@ -33,31 +33,60 @@ class ApplicationService:
         return (event["status"] == "deleted" or not requires_application(event["config"])
                 or EventConfig.parse(event["config"]).first_instant() <= self.events.clock())
 
-    def _closed(self, event, application):
-        return (application["status"] == "pending" and
-                (self._ended(event) or event.get("applicationPolicyRevision") != application["policyRevision"]))
+    async def _event(self, event_id, *, message="This event is unavailable."):
+        try:
+            return await self.events.get(event_id)
+        except ValueError:
+            raise PermissionError(message) from None
 
-    def _view(self, event, application, *, details=False):
+    async def _occurrence(self, event):
+        if event["config"]["kind"] != "once":
+            return None, None
+        stamp = EventConfig.parse(event["config"]).first_instant()
+        key = f"occurrence.v2:{event['id']}:{stamp}"
+        return key, await self.storage.get(key)
+
+    def _closed(self, event, application, row=None):
+        if application["status"] != "pending":
+            return False
+        if (self._ended(event) or event.get("applicationPolicyRevision") != application["policyRevision"]
+                or (row is not None and row["status"] != "scheduled")):
+            return True
+        if event["config"]["visibility"] == "private":
+            actor = application["memberId"]
+            return (actor not in self.events.pending_invitee_ids(event) or
+                    event.get("invitationExpiresAt", {}).get(actor) != application.get("inviteDeadline"))
+        return False
+
+    @staticmethod
+    def _redacted(application):
+        # Answers are needed only for a pending decision. Retain the status and
+        # opaque request IDs, not raw answers or guessable answer fingerprints.
+        return {**application, "questions": [], "answers": {},
+                "requests": dict.fromkeys(application["requests"])}
+
+    def _view(self, event, application, *, details=False, row=None):
         result = {key: application[key] for key in (
             "eventId", "memberId", "revision", "status", "submittedAt", "policyRevision")}
-        if self._closed(event, application):
+        closed = self._closed(event, application, row)
+        if closed:
             result.update(status="withdrawn", closedReason="event_changed_or_ended")
         for key in ("decidedAt", "decidedBy", "closedReason", "notificationPending"):
             if key in application:
                 result[key] = application[key]
         if details:
-            result.update(questions=application["questions"], answers=application["answers"])
+            pending = application["status"] == "pending" and not closed
+            result.update(questions=application["questions"] if pending else [],
+                          answers=application["answers"] if pending else {})
         return result
 
     async def _open(self, event, actor):
+        if event["config"]["visibility"] == "private" and actor not in self.events.pending_invitee_ids(event):
+            raise PermissionError("This event is unavailable.")
         if (event["status"] != "active" or self._ended(event) or
                 event["config"]["kind"] != "once" or not event.get("ownerId")):
             raise ValueError("This event is not accepting applications.")
-        if event["config"]["visibility"] == "private" and actor not in self.events.pending_invitee_ids(event):
-            raise PermissionError("This event is unavailable.")
-        stamp = EventConfig.parse(event["config"]).first_instant()
-        occurrence_key = f"occurrence.v2:{event['id']}:{stamp}"
-        row = await self.storage.get(occurrence_key)
+        occurrence_key, row = await self._occurrence(event)
         if row is not None and row["status"] != "scheduled":
             raise ValueError("This event is not accepting applications.")
         if actor in event["members"] or actor == event["ownerId"] or (row and actor in row["participants"]):
@@ -71,7 +100,7 @@ class ApplicationService:
 
     async def preview(self, event_id, actor, *, answers=None):
         actor = member_ids([actor])[0]
-        event = await self.events.get(event_id)
+        event = await self._event(event_id)
         _, row = await self._open(event, actor)
         self._capacity(event, row)
         result = {"eventId": event_id, "eventRevision": event["revision"], "name": event["config"]["name"],
@@ -85,36 +114,41 @@ class ApplicationService:
         if not isinstance(request_id, str) or not ID.fullmatch(request_id):
             raise ValueError("Review and confirm your application again.")
         key = self.key(event_id, actor)
-        event = await self.events.get(event_id)
+        event = await self._event(event_id)
         previous = await self.storage.get(key)
         # A retry returns the saved result (or its current status); it cannot
         # recreate a terminal application or create a second membership.
         if previous and request_id in previous["requests"]:
-            if not isinstance(answers, dict) or any(not isinstance(v, str) or len(v) > 500 for v in answers.values()):
+            if (not isinstance(answers, dict) or len(answers) > MAX_QUESTIONS or
+                    any(not isinstance(k, str) or not QUESTION_ID.fullmatch(k) or
+                        not isinstance(v, str) or len(v) > MAX_ANSWER_LENGTH for k, v in answers.items())):
                 raise ValueError("Invalid application answers.")
-            normalized = {k: v.strip() for k, v in answers.items() if isinstance(k, str) and v.strip()}
-            fingerprint = self._fingerprint(normalized)
-            if previous["requests"][request_id] != fingerprint:
+            normalized = {k: v.strip() for k, v in answers.items() if v.strip()}
+            fingerprint = previous["requests"][request_id]
+            _, row = await self._occurrence(event)
+            if fingerprint is not None and not self._closed(event, previous, row) and fingerprint != self._fingerprint(normalized):
                 raise ManagementConflictError("This confirmation was already used.")
-            return self._view(event, previous, details=True)
+            return self._view(event, previous, details=True, row=row)
         self._revision(event_revision, event["revision"])
         occurrence_key, row = await self._open(event, actor)
         self._capacity(event, row)
         normalized = answers_for(event["config"], answers)
         if previous:
-            if previous["status"] == "pending" and not self._closed(event, previous):
+            if previous["status"] == "pending" and not self._closed(event, previous, row):
                 raise ManagementConflictError("You already have a pending application.")
             if previous["status"] == "declined":
                 raise ValueError("Your application was declined.")
             if len(previous["requests"]) >= MAX_ATTEMPTS:
                 raise ValueError("Application attempt limit reached.")
-        requests = dict(previous["requests"]) if previous else {}
+        requests = dict.fromkeys(previous["requests"]) if previous else {}
         requests[request_id] = self._fingerprint(normalized)
         application = {"eventId": event_id, "memberId": actor,
                        "revision": previous["revision"] + 1 if previous else 1,
                        "policyRevision": event["applicationPolicyRevision"], "status": "pending",
                        "submittedAt": self.events.clock(), "questions": event["config"].get("applicationQuestions", []),
                        "answers": normalized, "requests": requests}
+        if event["config"]["visibility"] == "private":
+            application["inviteDeadline"] = event.get("invitationExpiresAt", {}).get(actor)
         if self._ended(event) or (event["config"]["visibility"] == "private" and
                 actor not in self.events.pending_invitee_ids(event)):
             raise ValueError("This event is not accepting applications.")
@@ -135,23 +169,26 @@ class ApplicationService:
             if event:
                 application = await self.storage.get(self.key(event["id"], actor))
                 if application:
-                    result.append({**self._view(event, application), "name": event["config"]["name"]})
+                    _, row = await self._occurrence(event)
+                    result.append({**self._view(event, application, row=row), "name": event["config"]["name"]})
         return result
 
     async def get(self, event_id, actor):
-        event = await self.events.get(event_id)
         application = await self.storage.get(self.key(event_id, actor))
         if not application:
             raise ValueError("No application found.")
-        return self._view(event, application, details=True)
+        event = await self.events.get(event_id)
+        _, row = await self._occurrence(event)
+        return self._view(event, application, details=True, row=row)
 
     def _host(self, event, actor):
         if event.get("ownerId") != member_ids([actor])[0]:
             raise PermissionError("Only the current event host can manage applications.")
 
     async def list(self, event_id, actor, *, after="", limit=20):
-        event = await self.events.get(event_id)
+        event = await self._event(event_id, message="Only the current event host can manage applications.")
         self._host(event, actor)
+        _, row = await self._occurrence(event)
         integer(limit, "Application page size", 1, 25)
         prefix = self.prefix(event_id)
         if after:
@@ -161,7 +198,7 @@ class ApplicationService:
         for key in keys[:limit]:
             app = await self.storage.get(key)
             if app:
-                result.append(self._view(event, app, details=True))
+                result.append(self._view(event, app, details=True, row=row))
         if await self.events.get(event_id) != event:
             raise ManagementConflictError("Event changed. Reopen applications.")
         return {"applications": result, "nextCursor": keys[limit - 1][len(prefix):] if len(keys) > limit else None,
@@ -169,18 +206,18 @@ class ApplicationService:
                 "members": len(event["members"])}
 
     async def withdraw(self, event_id, actor, *, revision):
-        event = await self.events.get(event_id)
         key = self.key(event_id, actor)
         app = await self.storage.get(key)
         if not app:
             raise ValueError("No application found.")
-        if app["status"] == "withdrawn" and revision == app["revision"] - 1:
+        event = await self.events.get(event_id)
+        if app["status"] == "withdrawn" and type(revision) is int and revision == app["revision"] - 1:
             return self._view(event, app)
         self._revision(revision, app["revision"])
         if app["status"] != "pending":
             raise ValueError("Only pending applications can be withdrawn.")
-        after = {**app, "revision": revision + 1, "status": "withdrawn", "decidedAt": self.events.clock(),
-                 "closedReason": "member_withdrawn"}
+        after = self._redacted({**app, "revision": revision + 1, "status": "withdrawn",
+                                "decidedAt": self.events.clock(), "closedReason": "member_withdrawn"})
         if not await self.storage.transact(checks={self.events.key(event_id): event, key: app}, writes={key: after}):
             raise ManagementConflictError("Application changed. Reopen My Applications.")
         return self._view(event, after)
@@ -188,23 +225,26 @@ class ApplicationService:
     async def review(self, event_id, actor, *, member_id, event_revision, revision, accept):
         if type(accept) is not bool:
             raise ValueError("Choose Accept or Decline.")
-        event = await self.events.get(event_id)
+        event = await self._event(event_id, message="Only the current event host can manage applications.")
         self._host(event, actor)
         key = self.key(event_id, member_id)
         app = await self.storage.get(key)
         if not app:
             raise ValueError("No application found.")
         status = "accepted" if accept else "declined"
-        if (app["status"] == status and app.get("decisionEventRevision") == event_revision and
+        if (type(revision) is int and type(event_revision) is int and app["status"] == status
+                and app.get("decisionEventRevision") == event_revision and
                 app.get("decidedBy") == actor and revision == app["revision"] - 1):
-            return {**self._view(event, app), "synchronizationPending": accept}
+            return {**self._view(event, app), "synchronizationPending":
+                    accept and member_id in event["members"] and event["status"] != "deleted"}
         self._revision(event_revision, event["revision"])
         self._revision(revision, app["revision"])
-        if app["status"] != "pending" or self._closed(event, app):
+        _, row = await self._occurrence(event)
+        if app["status"] != "pending" or self._closed(event, app, row):
             raise ValueError("This application is no longer pending.")
         occurrence_key, row = await self._open(event, member_id)
-        after = {**app, "revision": revision + 1, "status": status, "decidedBy": actor,
-                 "decidedAt": self.events.clock(), "decisionEventRevision": event_revision, "notificationPending": True}
+        after = self._redacted({**app, "revision": revision + 1, "status": status, "decidedBy": actor,
+                 "decidedAt": self.events.clock(), "decisionEventRevision": event_revision, "notificationPending": True})
         if accept:
             self._capacity(event, row)
             private = event["config"]["visibility"] == "private"
@@ -223,9 +263,13 @@ class ApplicationService:
         event = await self.events.get(event_id)
         if "applicationPolicyRevision" not in event:
             return
+        occurrence_key, row = await self._occurrence(event)
         async for key in self.events.keys(self.prefix(event_id)):
             app = await self.storage.get(key)
-            if app and self._closed(event, app):
-                after = {**app, "status": "withdrawn", "revision": app["revision"] + 1,
-                         "closedReason": "event_changed_or_ended", "decidedAt": self.events.clock()}
-                await self.storage.transact(checks={self.events.key(event_id): event, key: app}, writes={key: after})
+            if app and self._closed(event, app, row):
+                after = self._redacted({**app, "status": "withdrawn", "revision": app["revision"] + 1,
+                                       "closedReason": "event_changed_or_ended", "decidedAt": self.events.clock()})
+                checks = {self.events.key(event_id): event, key: app}
+                if occurrence_key:
+                    checks[occurrence_key] = row
+                await self.storage.transact(checks=checks, writes={key: after})

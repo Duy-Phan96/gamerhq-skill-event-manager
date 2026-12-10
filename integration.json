@@ -213,5 +213,31 @@
     "newCapabilities": [],
     "productionApproved": false,
     "liveAcceptanceComplete": false
+  },
+  "eventApplicationsCandidate": {
+    "trackingIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/18",
+    "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/19",
+    "baseCommit": "673a7efe0358a292ba9fa9cc65ac472b7690f241",
+    "sdkVersion": "0.3.2",
+    "sdkSha256": "afd992d56d81eccea2db35ea2fd3e7650842e0c13ce1b3999b2e2e2f235f2f9f",
+    "runtimeApi": "1",
+    "newCapabilities": [],
+    "status": "DRAFT_NATIVE_ONE_TIME_APPLICATIONS_HOST_HANDOFF_PENDING",
+    "initialDraftCI": {
+      "commit": "3f036757f20505142d4db7121b5c3afdc69d4abb",
+      "run": 48545969716,
+      "portableTestsPerPython": 97,
+      "hostTests": 80,
+      "hostSubtests": 2,
+      "isolatedDockerStage": "PASS",
+      "gatewayStarted": false
+    },
+    "requiredCompanions": [
+      "Host compact Builder, cards, invitations and private application review/status UI",
+      "Host private decision delivery and receipt/redrive policy",
+      "Owner review recurring scope, private invite semantics, reapplication and answer retention"
+    ],
+    "productionApproved": false,
+    "liveAcceptanceComplete": false
   }
 }

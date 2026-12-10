@@ -7,7 +7,6 @@ from skill_runtime import ManagementConflictError
 
 from gamerhq_skill_event_manager import create_skill
 from gamerhq_skill_event_manager.applications import ApplicationService
-from gamerhq_skill_event_manager.domain import EventConfig
 from gamerhq_skill_event_manager.service import EventService
 from test_domain import config, timestamp
 from test_service import Storage, run
@@ -16,11 +15,11 @@ NOW = timestamp("2030-01-01T00:00")
 QUESTIONS = [{"id": "rank", "label": "What is your current rank?", "required": True}]
 
 
-async def setup(*, capacity=3, visibility="public", invited=(), questions=QUESTIONS):
-    service = EventService(Storage(), clock=lambda: NOW)
+async def setup(*, capacity=3, visibility="public", invited=(), questions=QUESTIONS, storage=None, ttl=168):
+    service = EventService(storage if storage is not None else Storage(), clock=lambda: NOW)
     event = await service.create({**config(kind="once", weekdays=[], visibility=visibility,
         maxPlayers=capacity, participationMode="application_required", applicationQuestions=questions).to_dict(),
-        "ownerId": "10", "invited": list(invited), "requestId": "application-event"})
+        "ownerId": "10", "invited": list(invited), "invitationTtlHours": ttl, "requestId": "application-event"})
     await service.materialize(event["id"])
     return service, ApplicationService(service), event["id"]
 
@@ -108,6 +107,7 @@ def test_optional_questions_and_atomic_acceptance_restart():
             await review(apps, event_id, host="30")
         result = await review(apps, event_id)
         assert result["status"] == "accepted" and result["synchronizationPending"]
+        assert (await apps.get(event_id, "20"))["answers"] == {}
         after = await service.get(event_id)
         assert after["members"] == ["10", "20"]
         assert after["resourceKey"] == before["resourceKey"]
@@ -157,15 +157,35 @@ def test_private_invitation_cannot_bypass_application_and_approval():
     run(scenario)
 
 
+class RacingStorage(Storage):
+    """Force two approvals to read the same revision before either CAS."""
+    def __init__(self):
+        super().__init__()
+        self.arrivals = 0
+        self.ready = asyncio.Event()
+
+    async def transact(self, *, checks, writes):
+        if any(key.startswith("application.v1:") and value and value.get("status") == "accepted"
+               for key, value in writes.items()):
+            self.arrivals += 1
+            if self.arrivals == 2:
+                self.ready.set()
+            await asyncio.wait_for(self.ready.wait(), timeout=2)
+        return await super().transact(checks=checks, writes=writes)
+
+
 def test_parallel_approvals_do_not_overbook():
     async def scenario():
-        service, apps, event_id = await setup(capacity=2)
+        storage = RacingStorage()
+        service, apps, event_id = await setup(capacity=2, storage=storage)
         await submit(apps, event_id, "20")
         await submit(apps, event_id, "30")
         results = await asyncio.gather(*[
             apps.review(event_id, "10", member_id=actor, event_revision=1, revision=1, accept=True)
             for actor in ("20", "30")], return_exceptions=True)
+        assert storage.arrivals == 2
         assert sum(isinstance(result, dict) and result["status"] == "accepted" for result in results) == 1
+        assert sum(isinstance(result, ManagementConflictError) for result in results) == 1
         assert len((await service.get(event_id))["members"]) == 2
         assert len((await service.occurrences(event_id))[0]["participants"]) == 2
         pending = "20" if (await apps.get(event_id, "20"))["status"] == "pending" else "30"
@@ -226,4 +246,122 @@ def test_management_actor_is_not_supplied_by_payload():
         handler = handlers["event-manager.application-list.v1"]
         assert (await handler(SimpleNamespace(storage=service.storage, actor_id=None), {"eventId": event_id, "actorId": "10"}))["code"] == "forbidden"
         assert (await handler(SimpleNamespace(storage=service.storage, actor_id=30), {"eventId": event_id, "actorId": "10"}))["code"] == "forbidden"
+    run(scenario)
+
+
+def test_private_expiry_revoke_and_no_existence_disclosure():
+    async def scenario():
+        service, apps, event_id = await setup(visibility="private", invited=("20",), ttl=1)
+        await submit(apps, event_id)
+        with pytest.raises(PermissionError, match="This event is unavailable"):
+            await apps.preview(event_id, "30")
+        with pytest.raises(PermissionError, match="This event is unavailable"):
+            await apps.preview("unknown-event", "30")
+        with pytest.raises(ValueError, match="No application found"):
+            await apps.get(event_id, "30")
+        with pytest.raises(ValueError, match="No application found"):
+            await apps.get("unknown-event", "30")
+        service.clock = lambda: NOW + 3600
+        assert (await apps.get(event_id, "20"))["status"] == "withdrawn"
+        assert (await apps.get(event_id, "20"))["answers"] == {}
+        with pytest.raises(ValueError):
+            await review(apps, event_id)
+        await apps.close_stale(event_id)
+        saved = await service.storage.get(apps.key(event_id, "20"))
+        assert saved["status"] == "withdrawn" and saved["answers"] == {}
+        assert saved["requests"] == {"request-1": None}
+        assert (await service.get(event_id))["members"] == ["10"]
+    run(scenario)
+
+
+def test_cancelled_session_closes_pending_and_cannot_accept():
+    async def scenario():
+        service, apps, event_id = await setup()
+        await submit(apps, event_id)
+        row = (await service.occurrences(event_id))[0]
+        await service.transition(event_id, row["startAt"], "cancelled", revision=row["revision"])
+        assert (await apps.get(event_id, "20"))["status"] == "withdrawn"
+        with pytest.raises(ValueError):
+            await review(apps, event_id)
+        await apps.close_stale(event_id)
+        assert (await service.storage.get(apps.key(event_id, "20")))["answers"] == {}
+    run(scenario)
+
+
+def test_answer_minimization_after_all_terminal_decisions():
+    async def scenario():
+        service, apps, event_id = await setup(capacity=4)
+        for actor in ("20", "30", "40"):
+            await submit(apps, event_id, actor, answers={"rank": "private-" + actor})
+        await review(apps, event_id, "20")
+        await review(apps, event_id, "30", accept=False)
+        await apps.withdraw(event_id, "40", revision=1)
+        for actor in ("20", "30", "40"):
+            stored = await service.storage.get(apps.key(event_id, actor))
+            assert stored["answers"] == {} and stored["questions"] == []
+            assert stored["requests"] == {"request-1": None}
+            assert "private-" + actor not in repr(stored)
+        assert "private-" not in repr(await service.history(event_id))
+    run(scenario)
+
+
+def test_old_editor_preserves_mode_and_direct_toggle_invalidates_pending():
+    async def scenario():
+        service, apps, event_id = await setup()
+        await submit(apps, event_id)
+        before = await service.get(event_id)
+        old_payload = {key: value for key, value in before["config"].items()
+                       if key not in ("participationMode", "applicationQuestions")}
+        await service.update({**old_payload, "eventId": event_id, "revision": before["revision"], "maxPlayers": 4})
+        current = await service.get(event_id)
+        assert current["config"]["participationMode"] == "application_required"
+        assert current["config"]["applicationQuestions"] == QUESTIONS
+        assert (await apps.get(event_id, "20"))["status"] == "pending"
+        await service.update({**old_payload, "eventId": event_id, "revision": current["revision"],
+                              "participationMode": "direct_join"})
+        assert (await apps.get(event_id, "20"))["status"] == "withdrawn"
+        assert "participationMode" not in (await service.get(event_id))["config"]
+        assert await service.attendance_action(event_id, "20", "join") == "You joined the next session."
+        assert (await service.get(event_id))["resourceKey"] == before["resourceKey"]
+    run(scenario)
+
+
+def test_failed_discord_sync_keeps_acceptance_and_reuses_identity():
+    async def scenario():
+        service, apps, event_id = await setup()
+        await submit(apps, event_id)
+        resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "100", "messageId": "200"}))
+        await service.reconcile(event_id, resources)
+        assert resources.ensure_area.await_args.kwargs["member_ids"] == (10,)
+        assert "Gold" not in resources.ensure_area.await_args.kwargs["overview"]
+        await review(apps, event_id)
+        resources.ensure_area.side_effect = RuntimeError("synthetic delivery error")
+        with pytest.raises(RuntimeError):
+            await service.reconcile(event_id, resources)
+        assert (await apps.get(event_id, "20"))["status"] == "accepted"
+        assert await service.storage.get("effect.v1:" + event_id) is None
+        restarted = EventService(service.storage, clock=lambda: NOW)
+        resources.ensure_area.side_effect = None
+        await restarted.reconcile(event_id, resources)
+        await restarted.reconcile(event_id, resources)
+        calls = resources.ensure_area.await_args_list
+        assert {call.kwargs["key"] for call in calls} == {"event:" + event_id}
+        assert all(call.kwargs["member_ids"] == (10, 20) for call in calls[1:])
+        assert (await restarted.get(event_id))["chat"] == {"channelId": "100", "messageId": "200"}
+        assert (await restarted.occurrences(event_id))[0]["participants"].count("20") == 1
+    run(scenario)
+
+
+def test_empty_question_form_and_late_stale_confirm():
+    async def scenario():
+        service, apps, event_id = await setup(questions=[])
+        preview = await apps.preview(event_id, "20", answers={})
+        assert preview["questions"] == [] and preview["answers"] == {}
+        event = await service.get(event_id)
+        await service.set_status(event_id, event["revision"], "paused")
+        with pytest.raises(ManagementConflictError):
+            await apps.submit(event_id, "20", event_revision=preview["eventRevision"], request_id="old", answers={})
+        event = await service.get(event_id)
+        await service.set_status(event_id, event["revision"], "active")
+        assert (await submit(apps, event_id, answers={}))["status"] == "pending"
     run(scenario)

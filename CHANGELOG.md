@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Phase 3 draft
+
+- Add optional native one-time event applications with private, bounded questions,
+  revision-checked decisions and atomic admission; Direct Join remains default.
+- Redact answers after decisions/withdrawal/stale closure; preserve status.
+- Additive actor-bound management contracts; paired Host UI and notification
+  delivery pending, recurrence/legacy mode intentionally unavailable.
+- No version bump, publication or deployment in this draft.
+
 ## 0.1.5 — explicit event cleanup candidate
 
 - Add an explicitly reviewed whole-event deletion contract that retires native event areas and cancels outstanding invitations and sessions. The original delete contract retains its old chat-retention behavior for older consumers.
