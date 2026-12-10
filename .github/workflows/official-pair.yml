@@ -15,8 +15,9 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: ae36170fe727d417a7d40a96bc11c6b03299055a
-      HOST_BASE: 2a33a91cd259af3327b069d17b5d13a323db0010
+      HOST_COMMIT: 08401fd3c65719e9e25ad23d55c4c3ace31d086c
+      HOST_BASE: 77d66779ff54a3682a041eb6655b0d9c2f965bd7
+      SDK_SOURCE_COMMIT: 902b83d6d61790439e4b89292d5e1905bf4e5e3a
       SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -35,9 +36,13 @@ jobs:
           git -C public-host checkout --detach "$HOST_COMMIT"
           test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
           git -C public-host diff --check "$HOST_BASE" "$HOST_COMMIT"
+          git -C public-host worktree add --detach "$RUNNER_TEMP/official-sdk-source" "$SDK_SOURCE_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/official-sdk-source" rev-parse HEAD)" = "$SDK_SOURCE_COMMIT"
+          git -C public-host diff --exit-code "$HOST_COMMIT" "$SDK_SOURCE_COMMIT" -- skill_runtime/
+          python -c "import tomllib; assert tomllib.load(open('$RUNNER_TEMP/official-sdk-source/pyproject.toml', 'rb'))['project']['version'] == '0.3.3'"
           python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
           mkdir -p "$RUNNER_TEMP/official-pair/sdk" "$RUNNER_TEMP/official-pair/skill"
-          python -m pip wheel --no-deps --no-build-isolation ./public-host --wheel-dir "$RUNNER_TEMP/official-pair/sdk"
+          python -m pip wheel --no-deps --no-build-isolation "$RUNNER_TEMP/official-sdk-source" --wheel-dir "$RUNNER_TEMP/official-pair/sdk"
           python -m pip wheel --no-deps --no-build-isolation . --wheel-dir "$RUNNER_TEMP/official-pair/skill"
           python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/official-pair/sdk/*.whl "$RUNNER_TEMP"/official-pair/skill/*.whl
           python -m pip check
@@ -50,6 +55,7 @@ jobs:
           set -euo pipefail
           python -I - <<'PY'
           import pathlib, sys
+          from importlib.metadata import version
           import skill_runtime
           import gamerhq_skill_event_manager
           from skill_runtime import ManagementActorAuthorityPort
@@ -61,6 +67,7 @@ jobs:
               source = pathlib.Path(package.__file__).resolve()
               assert not source.is_relative_to(root.parent), source
               print(package.__name__, source)
+          assert version("gamerhq-skill-sdk") == "0.3.3"
           assert "management_authority" in SkillContext.__dataclass_fields__
           sys.path.insert(0, str(root))
           raise SystemExit(pytest.main([
@@ -68,7 +75,8 @@ jobs:
               "tests/test_management_actor_authority.py", "tests/test_official_event_ui.py",
               "tests/test_event_manager_candidate.py", "tests/test_event_skill_end_to_end.py",
               "tests/test_event_skill_discord.py", "tests/test_public_event_cards.py",
-              "tests/test_tickets.py",
+              "tests/test_tickets.py", "tests/test_event_applications_host.py",
+              "tests/test_managed_rules.py", "tests/test_server_operations.py",
           ]))
           PY
       - name: Record exact offline pair
@@ -81,6 +89,7 @@ jobs:
           wheels = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.glob("*/*.whl")}
           assert len(wheels) == 2
           record = dict(hostCommit=os.environ["HOST_COMMIT"], skillCommit=os.environ["SKILL_SOURCE_HEAD"],
+                        sdkSourceCommit=os.environ["SDK_SOURCE_COMMIT"], sdkPublished=False,
                         wheels=wheels, offlinePair="PASS", gatewayStarted=False,
                         releasePublished=False, productionApproved=False)
           pathlib.Path("official-pair-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
