@@ -71,6 +71,10 @@ guild, manager or admin flag accepted from payload. New management IDs:
 
 Create/validate/update/get remain version 1 and accept additive config fields.
 Old edit payloads omitting the new fields preserve opt-in mode/questions.
+The existing describe.v1 now returns an additive participationPolicy descriptor
+with default, supported modes, eligible kind and limits outside defaultDraft.
+Existing invitation list rows add participationMode only for opt-in events;
+the Direct Join response shape remains unchanged.
 No general schema editor field is added yet: do not expose an unsupported
 mode through an older generic Host. Host must negotiate capability by manifest
 contracts, adapt compact Builder/Edit/Preview, and preserve fields. Never
@@ -86,6 +90,49 @@ Exact RC19 read-only source references (3816966f9d51c6aeff8d5da39ca39e654af9fcae
 even for Public Events; membership-based access),
 `skill_runtime/contracts/context.py` (SDK actor, storage and resource contracts).
 No changes to those files.
+
+### Extend the existing editor; do not build a parallel event tool
+
+Owner clarification 2026-12-10: GamerHQ already has an event creation tool.
+Both the persistent Create Event button (EventSkillHubView) and /lfg create call
+`cogs/event_manager.py:open_editor`, which constructs
+`cogs/event_editor.py:SkillEventEditor` from describe/get and the existing schema.
+Keep that exact route, the four selects and five primary buttons, existing
+requestId, draft, validate/create/update/get, save and reconcile. Do not add a
+slash command, independent event creator, new public board, scheduler or table.
+
+Add Participation in the existing Event settings / SettingsView submenu:
+- use the additive describe.v1.participationPolicy descriptor, negotiate all
+  application contract IDs; hide the setting for incompatible pairings;
+- use Direct Join by default; Application Required only for supported native
+  one-time events. Edit optional questions in a nested transient DraftPage.
+  Copy the question list when opening a submenu; Back/Cancel discard edits.
+- Apply changes only to the original draft; existing Preview validates the
+  full payload, displays the participation method and question count/text;
+  existing Confirm calls exactly the same create/update and reconcile.
+  Reuse preview invalidation, owner/guild guards and stable creation request ID.
+- When switching to Direct Join, send explicit direct_join and empty questions;
+  old clients omitting both fields preserve saved mode/questions. Never invent
+  a second create request ID. Existing registered players keep their roster and
+  event IDs; only future joins require application. Enabling on an already
+  started/cancelled or converted recurring event is rejected at preview/save.
+- Use ParticipantsView's existing member selector/invite behavior; do not add
+  new players directly to the roster. Opt-in invite rows carry participationMode
+  for the existing InvitationView to display Apply instead of Accept.
+- Extend EventActions with Manage Applications (current owner only) and member
+  Apply/status, inside existing navigation. My Events can show a private
+  Applications submenu using application-mine; do not create a new command or
+  persistent channel. Continue to show accepted applicants in existing My Events.
+- In the existing public card projection, update the Join label/action in place
+  for application events; legacy Join callbacks still recheck current saved
+  mode. Do not publish a second card or duplicate an event resource.
+
+Required regression: drive the existing Create Event and /lfg create entry
+points through the same SkillEventEditor; exercise edit, Back/Cancel, stale
+preview, lost create response, public/ private admission and old clients.
+Assert one Event, one logical resource key/card/channel and occurrence identity,
+and one member registration after approval. Keep existing compact UI snapshot
+unchanged for Direct Join; extend only the opt-in presentation.
 
 1. Use existing trusted actor and guild context; re-check current guild
    membership, current owner and live event revision on every action. Use

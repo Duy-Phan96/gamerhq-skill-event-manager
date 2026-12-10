@@ -365,3 +365,125 @@ def test_empty_question_form_and_late_stale_confirm():
         await service.set_status(event_id, event["revision"], "active")
         assert (await submit(apps, event_id, answers={}))["status"] == "pending"
     run(scenario)
+
+
+def test_existing_builder_contract_roundtrip_no_second_event_or_resource():
+    """Follow the exact existing editor's describe/validate/create/get/update shape."""
+    from unittest.mock import patch
+    async def scenario():
+        storage = Storage()
+        resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "100", "messageId": "200"}))
+        ctx = SimpleNamespace(storage=storage, actor_id=10, guild_id=1, resources=resources)
+        skill = create_skill()
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=NOW):
+            described = await skill.handle(ctx, "describe", {})
+            assert "participationMode" not in described["defaultDraft"]
+            policy = described["participationPolicy"]
+            assert policy["default"] == "direct_join" and policy["maxQuestions"] == 5
+            draft = {**described["defaultDraft"], "name": "Raid", "startDate": "2030-01-02",
+                     "visibility": "public", "members": "10", "invited": "20",
+                     "participationMode": "application_required", "applicationQuestions": QUESTIONS}
+            payload = {**draft, "requestId": "builder-request", "ownerId": "10"}
+            preview = await skill.handle(ctx, "validate", payload)
+            assert preview["config"]["applicationQuestions"] == QUESTIONS
+            assert storage.data == {}
+            created = await skill.handle(ctx, "create", payload)
+            event_id = created["event"]["id"]
+            assert event_id == "builder-request"
+            await skill.handle(ctx, "reconcile", {"eventId": event_id})
+            retry = await skill.handle(ctx, "create", payload)
+            assert retry["event"]["id"] == event_id
+            current = (await skill.handle(ctx, "get", {"eventId": event_id}))["event"]
+            assert current["applicationQuestions"] == QUESTIONS
+            edit = {key: value for key, value in current.items() if key not in ("id", "revision")}
+            edit.update(eventId=event_id, revision=current["revision"], description="Updated details")
+            await skill.handle(ctx, "validate", edit)
+            await skill.handle(ctx, "update", edit)
+            await skill.handle(ctx, "reconcile", {"eventId": event_id})
+            assert list(await storage.list_keys(prefix="event.v2:")) == ["event.v2:" + event_id]
+            assert len(await storage.list_keys(prefix="occurrence.v2:")) == 1
+            assert {call.kwargs["key"] for call in resources.ensure_area.await_args_list} == {"event:" + event_id}
+            state = (await skill.handle(ctx, "get", {"eventId": event_id}))["state"]
+            assert state["chat"] == {"channelId": "100", "messageId": "200"}
+            assert state["config"]["description"] == "Updated details"
+            assert state["members"] == ["10"]
+            assert state["invited"] == ["20"]
+            ctx.actor_id = 20
+            invites = await skill.handle(ctx, "invitations", {})
+            assert invites["invitations"][0]["participationMode"] == "application_required"
+            preview = await skill.handle(ctx, "application-preview", {"eventId": event_id})
+            await skill.handle(ctx, "application-submit", {"eventId": event_id,
+                "eventRevision": preview["eventRevision"], "requestId": "apply-20", "answers": {"rank": "Gold"}})
+            assert (await skill.handle(ctx, "my-events", {}))["events"] == []
+            assert (await skill.handle(ctx, "application-mine", {}))["applications"][0]["status"] == "pending"
+            ctx.actor_id = 10
+            listing = await skill.handle(ctx, "application-list", {"eventId": event_id})
+            await skill.handle(ctx, "application-review", {"eventId": event_id, "memberId": "20",
+                "eventRevision": listing["eventRevision"], "revision": listing["applications"][0]["revision"], "accept": True})
+            ctx.actor_id = 20
+            assert (await skill.handle(ctx, "my-events", {}))["events"] == [{"eventId": event_id, "name": "Raid"}]
+            assert len(await storage.list_keys(prefix="event.v2:")) == 1
+            assert len(await storage.list_keys(prefix="occurrence.v2:")) == 1
+            assert len(await storage.list_keys(prefix="application.v1:")) == 1
+    run(scenario)
+
+
+def test_enable_mode_preserves_existing_direct_join_participants_and_invite_shape():
+    async def scenario():
+        service = EventService(Storage(), clock=lambda: NOW)
+        event = await service.create({**config(kind="once", weekdays=[], visibility="public").to_dict(),
+                                      "ownerId": "10", "invited": ["30"]})
+        assert await service.pending_invitations("30") == [{"eventId": event["id"], "name": "Raid", "revision": 1}]
+        await service.attendance_action(event["id"], "20", "join")
+        before = await service.get(event["id"])
+        rows = await service.occurrences(event["id"])
+        payload = {**before["config"], "eventId": event["id"], "revision": before["revision"],
+                   "participationMode": "application_required"}
+        await service.validate(payload)
+        result = await service.update(payload)
+        assert result["resourceKey"] == before["resourceKey"]
+        assert result["members"] == before["members"]
+        assert (await service.occurrences(event["id"]))[0]["id"] == rows[0]["id"]
+        assert (await service.occurrences(event["id"]))[0]["participants"] == rows[0]["participants"]
+        assert await service.attendance_action(event["id"], "20", "join") == "You're already registered for this session."
+        with pytest.raises(PermissionError, match="Apply"):
+            await service.attendance_action(event["id"], "40", "join")
+    run(scenario)
+
+
+def test_builder_preview_rejects_unsupported_policy_before_save():
+    async def scenario():
+        service = EventService(Storage(), clock=lambda: NOW)
+        draft = {**config(kind="once", weekdays=[], visibility="public").to_dict(),
+                 "participationMode": "application_required"}
+        with pytest.raises(ValueError, match="require a host"):
+            await service.validate(draft)
+        with pytest.raises(ValueError, match="must apply"):
+            await service.validate({**draft, "ownerId": "10", "members": ["20"]})
+        assert service.storage.data == {}
+        event = await service.create({**config(kind="once", weekdays=[], visibility="public").to_dict(), "ownerId": "10"})
+        service.clock = lambda: timestamp("2030-01-01T19:01")
+        payload = {**event["config"], "eventId": event["id"], "revision": event["revision"],
+                   "participationMode": "application_required"}
+        with pytest.raises(ValueError, match="future one-time"):
+            await service.validate(payload)
+        with pytest.raises(ValueError, match="future one-time"):
+            await service.update(payload)
+        assert "participationMode" not in (await service.get(event["id"]))["config"]
+    run(scenario)
+
+
+def test_existing_occurrence_editor_preview_cannot_bypass_application():
+    from unittest.mock import patch
+    async def scenario():
+        service, apps, event_id = await setup()
+        skill = create_skill()
+        ctx = SimpleNamespace(storage=service.storage, actor_id=10)
+        row = (await service.occurrences(event_id))[0]
+        payload = {"occurrenceId": row["id"], "revision": row["revision"], "participants": "10,20"}
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=NOW):
+            for op in ("occurrences-validate", "occurrences-update"):
+                with pytest.raises(PermissionError, match="Apply"):
+                    await skill.handle(ctx, op, payload)
+        assert (await service.occurrences(event_id))[0]["participants"] == ["10"]
+    run(scenario)

@@ -53,3 +53,14 @@ def terms(config):
     return tuple(config.get(key) for key in (
         "participationMode", "applicationQuestions", "name", "description", "game",
         "visibility", "kind", "startDate", "localTime", "timezone", "durationMinutes"))
+
+
+def editor_policy():
+    """Additive description for the existing event editor, not another schema."""
+    return {"default": DIRECT_JOIN,
+            "modes": [{"value": DIRECT_JOIN, "label": "Direct Join"},
+                      {"value": APPLICATION_REQUIRED, "label": "Application Required",
+                       "eventKinds": ["once"], "nativeOnly": True}],
+            "maxQuestions": MAX_QUESTIONS, "maxQuestionLength": MAX_QUESTION_LENGTH,
+            "maxAnswerLength": MAX_ANSWER_LENGTH,
+            "privateInvitationRequired": True}

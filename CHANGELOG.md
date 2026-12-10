@@ -5,6 +5,8 @@
 - Add optional native one-time event applications with private, bounded questions,
   revision-checked decisions and atomic admission; Direct Join remains default.
 - Redact answers after decisions/withdrawal/stale closure; preserve status.
+- Reuse the existing editor's describe/validate/create/update/get flow, expose
+  optional policy metadata, and enforce the same policy during preview/save.
 - Additive actor-bound management contracts; paired Host UI and notification
   delivery pending, recurrence/legacy mode intentionally unavailable.
 - No version bump, publication or deployment in this draft.

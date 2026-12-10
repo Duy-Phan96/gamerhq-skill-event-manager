@@ -93,7 +93,7 @@ class EventService:
             config["weekdays"] = [int(d) if isinstance(d, str) and d in "0123456" and len(d) == 1 else d for d in config["weekdays"]]
         return EventConfig.parse(config)
 
-    async def validate(self, payload, *, require_future=True):
+    async def validate(self, payload, *, require_future=True, application_acceptance=False):
         event_id = payload.get("eventId")
         existing = await self.get(event_id) if event_id else None
         payload = dict(payload)
@@ -116,6 +116,22 @@ class EventService:
         owner = existing.get("ownerId") if existing else payload.get("ownerId")
         if owner:
             members = member_ids(sorted(set(members) | {owner}))
+        if requires_application(config.to_dict()):
+            if not owner:
+                raise ValueError("Application events require a host.")
+            prior_members = set(existing["members"]) if existing else {owner}
+            if not application_acceptance and set(members) - prior_members:
+                raise ValueError("New participants must apply.")
+            if existing and not requires_application(existing["config"]):
+                # Existing session participants are grandfathered, not silently
+                # converted to permanent members or asked to apply again.
+                if (existing["status"] == "deleted" or existing["config"]["kind"] != "once"
+                        or EventConfig.parse(existing["config"]).first_instant() <= self.clock()
+                        or config.first_instant() <= self.clock()):
+                    raise ValueError("Enable applications only for a future one-time event.")
+                if any(row["startAt"] == config.first_instant() and row["status"] != "scheduled"
+                       for row in await self.occurrences(existing["id"])):
+                    raise ValueError("Enable applications only for an upcoming scheduled session.")
         current_invitees = self.pending_invitee_ids(existing) if existing else []
         invited = sorted(set(ids(payload.get("invited", current_invitees))) - set(members))
         invitation_ttl = integer(
@@ -168,8 +184,6 @@ class EventService:
         fingerprint = self.creation_fingerprint(validated)
         invitation_ttl = validated["invitationTtlHours"]
         now = self.clock()
-        if requires_application(validated["config"]) and set(validated["members"]) - {payload.get("ownerId")}:
-            raise ValueError("New participants must apply.")
         event = {"id": event_id, "revision": 1, "status": "active", "config": validated["config"],
                  "members": validated["members"], "invited": validated["invited"],
                  "invitationTtlHours": invitation_ttl,
@@ -180,8 +194,6 @@ class EventService:
             event["ownerId"] = member_ids([payload["ownerId"]])[0]
             event["createdBy"] = event["ownerId"]
         if requires_application(event["config"]):
-            if not event.get("ownerId"):
-                raise ValueError("Application events require a host.")
             event["applicationPolicyRevision"] = 1
         order = ([event["ownerId"]] if event.get("ownerId") else []) + list(self.supplied_order(payload.get("members", [])))
         event["enrollmentOrder"] = self.enrollment_order(event, event["members"], order)
@@ -214,7 +226,7 @@ class EventService:
             raise ManagementConflictError("Reload before editing this event.")
         roster_key = "roster.v2:" + before["id"]
         roster = await self.storage.get(roster_key)
-        validated = await self.validate(payload)
+        validated = await self.validate(payload, application_acceptance=application_acceptance is not None)
         invitation_ttl = validated["invitationTtlHours"]
         prior_expiries = before.get("invitationExpiresAt", {})
         expiry = self.clock() + invitation_ttl * 3600
@@ -225,8 +237,6 @@ class EventService:
         if (requires_application(after["config"]) or "applicationPolicyRevision" in before) and (
                 terms(after["config"]) != terms(before["config"])):
             after["applicationPolicyRevision"] = after["revision"]
-        if requires_application(after["config"]) and not after.get("ownerId"):
-            raise ValueError("Application events require a host.")
         changed_schedule = payload.get("convertLegacySchedule") is True or any(
             after["config"][key] != before["config"][key] for key in SCHEDULE_FIELDS)
         if changed_schedule:
@@ -691,8 +701,11 @@ class EventService:
             if event and actor in self.pending_invitee_ids(event):
                 event = await self.refresh_invitations(event)
                 if actor in self.pending_invitee_ids(event):
-                    invitations.append({"eventId": event["id"], "name": event["config"]["name"],
-                                        "revision": event["revision"]})
+                    row = {"eventId": event["id"], "name": event["config"]["name"],
+                           "revision": event["revision"]}
+                    if requires_application(event["config"]):
+                        row["participationMode"] = event["config"]["participationMode"]
+                    invitations.append(row)
         return invitations
 
     async def respond_to_invitation(self, event_id, actor, *, revision, accept):

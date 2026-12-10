@@ -10,7 +10,7 @@ from skill_runtime import (ManagementApiContract, ManagementCollectionOperations
 
 from .domain import DAY_NAMES, member_ids
 from .applications import ApplicationService
-from .application_policy import requires_application
+from .application_policy import editor_policy, requires_application
 from .service import DEFAULT_INVITATION_TTL_HOURS, EventService
 
 PREFIX = "event-manager."
@@ -160,7 +160,8 @@ class EventManagerSkill:
                 "timezone": "UTC", "weekdays": [], "description": "", "game": "", "visibility": "private", "maxPlayers": 5,
                 "durationMinutes": 120, "voiceEnabled": False, "voiceLeadMinutes": 15, "voiceOpenLeadMinutes": 15,
                 "remindersEnabled": False, "chatEnabled": True,
-                "members": "", "invited": "", "convertLegacySchedule": False}}
+                "members": "", "invited": "", "convertLegacySchedule": False},
+                "participationPolicy": editor_policy()}
         if op == "migrate-plan":
             from .import_v1 import build_import
             return build_import(payload["snapshot"], guild_id=ctx.guild_id, decisions=payload.get("decisions"), now=service.clock())
@@ -224,6 +225,8 @@ class EventManagerSkill:
             if type(payload.get("revision")) is not int or payload["revision"] != row["revision"]:
                 raise ManagementConflictError("Occurrence changed; reload.")
             if op == "occurrences-validate":
+                if requires_application(event["config"]):
+                    service.revise_participation(event, row, members, payload["revision"])
                 return {"summary": f"{len(members)} participants for this occurrence; other occurrences remain unchanged."}
             return {"occurrence": await service.participate(event_id, int(stamp), members, revision=payload["revision"]), "synchronizationPending": True}
         if op == "validate":
