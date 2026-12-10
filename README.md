@@ -86,3 +86,11 @@ connect the components. The private wheel stays in this repository's CI and
 artifacts; no production credentials, private Host imports or Gateway are used.
 Prerelease publication waits for this combined check. This evidence does not
 establish GitHub release trust, VPS readiness or live Discord acceptance.
+
+## Phase 3 draft — Event participation applications
+
+See [Event Applications handoff](EVENT_APPLICATIONS_HANDOFF.md) for the proposed
+native one-time application policy and seven additive actor-bound contracts.
+The paired Host UI and notification behavior are not implemented here.
+Direct Join, SDK pin, capabilities and package release are unchanged by this
+feature branch; do not activate the new policy through an unpaired Host.

@@ -9,6 +9,8 @@ from skill_runtime import (ManagementApiContract, ManagementCollectionOperations
     ManagementUiSchema, SkillHealth, SkillManagementApis, SkillManifest)
 
 from .domain import DAY_NAMES, member_ids
+from .applications import ApplicationService
+from .application_policy import editor_policy, requires_application
 from .service import DEFAULT_INVITATION_TTL_HOURS, EventService
 
 PREFIX = "event-manager."
@@ -16,8 +18,12 @@ OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "
     "participate", "attendance", "transition", "reconcile", "resolve-legacy", "join-code", "describe",
     "occurrences-list", "occurrences-get", "occurrences-validate", "occurrences-update", "occurrences-delete-preview", "occurrences-delete",
     "attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership",
-    "cleanup-list", "cleanup-preview", "cleanup", "delete-retire-preview", "delete-retire")
-MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership"))
+    "cleanup-list", "cleanup-preview", "cleanup", "delete-retire-preview", "delete-retire",
+    "application-preview", "application-submit", "application-get", "application-mine",
+    "application-list", "application-review", "application-withdraw",
+    "application-notification-claim", "application-notification-result")
+APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("application-"))
+MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
 
 def roster_ids(value):
@@ -84,7 +90,7 @@ SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write
 
 
 class EventManagerSkill:
-    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.5", runtime_api_version="1",
+    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.6", runtime_api_version="1",
         description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
         permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
@@ -113,6 +119,30 @@ class EventManagerSkill:
             if actor is None:
                 raise PermissionError("A signed-in server member is required.")
             actor = str(actor)
+            if op in APPLICATION_OPERATIONS:
+                apps = ApplicationService(service)
+                if op == "application-mine":
+                    return {"applications": await apps.mine(actor)}
+                event_id = payload["eventId"]
+                if op == "application-preview":
+                    return await apps.preview(event_id, actor, answers=payload.get("answers"))
+                if op == "application-submit":
+                    return await apps.submit(event_id, actor, event_revision=payload["eventRevision"],
+                        request_id=payload["requestId"], answers=payload.get("answers", {}))
+                if op == "application-get":
+                    return await apps.get(event_id, actor)
+                if op == "application-list":
+                    return await apps.list(event_id, actor, after=payload.get("after", ""), limit=payload.get("limit", 20))
+                if op == "application-review":
+                    return await apps.review(event_id, actor, member_id=payload["memberId"],
+                        event_revision=payload["eventRevision"], revision=payload["revision"], accept=payload["accept"])
+                if op == "application-notification-claim":
+                    return await apps.claim_notification(event_id, actor, member_id=payload["memberId"],
+                        revision=payload["revision"])
+                if op == "application-notification-result":
+                    return await apps.finish_notification(event_id, actor, member_id=payload["memberId"],
+                        revision=payload["revision"], attempt_id=payload["attemptId"], delivered=payload["delivered"])
+                return await apps.withdraw(event_id, actor, revision=payload["revision"])
             if op == "leave-membership":
                 if type(payload.get("revision")) is not int:
                     raise ValueError("Review the membership confirmation again.")
@@ -137,7 +167,8 @@ class EventManagerSkill:
                 "timezone": "UTC", "weekdays": [], "description": "", "game": "", "visibility": "private", "maxPlayers": 5,
                 "durationMinutes": 120, "voiceEnabled": False, "voiceLeadMinutes": 15, "voiceOpenLeadMinutes": 15,
                 "remindersEnabled": False, "chatEnabled": True,
-                "members": "", "invited": "", "convertLegacySchedule": False}}
+                "members": "", "invited": "", "convertLegacySchedule": False},
+                "participationPolicy": editor_policy()}
         if op == "migrate-plan":
             from .import_v1 import build_import
             return build_import(payload["snapshot"], guild_id=ctx.guild_id, decisions=payload.get("decisions"), now=service.clock())
@@ -157,6 +188,8 @@ class EventManagerSkill:
                 row = next((value for value in rows if value["startAt"] == alias["startAt"]), None)
                 if event["status"] != "active" or event["config"]["visibility"] != "private" or not row or row["status"] not in ("scheduled", "active") or row["startAt"] + row.get("configSnapshot", event["config"])["durationMinutes"] * 60 <= service.clock():
                     break
+                if requires_application(event["config"]):
+                    raise ValueError("This event requires an application.")
                 members = sorted(set(row["participants"]) | {str(actor)})
                 await service.participate(event["id"], row["startAt"], members, revision=row["revision"], expected_event=event)
                 return {"eventId": event["id"], "startAt": row["startAt"], "synchronizationPending": True}
@@ -199,6 +232,8 @@ class EventManagerSkill:
             if type(payload.get("revision")) is not int or payload["revision"] != row["revision"]:
                 raise ManagementConflictError("Occurrence changed; reload.")
             if op == "occurrences-validate":
+                if requires_application(event["config"]):
+                    service.revise_participation(event, row, members, payload["revision"])
                 return {"summary": f"{len(members)} participants for this occurrence; other occurrences remain unchanged."}
             return {"occurrence": await service.participate(event_id, int(stamp), members, revision=payload["revision"]), "synchronizationPending": True}
         if op == "validate":
@@ -304,6 +339,7 @@ class EventManagerSkill:
                 await service.transition(event["id"], occurrence["startAt"], target,
                                          revision=occurrence["revision"], event_revision=event["revision"])
         await service.expire_finished_once(event["id"])
+        await ApplicationService(service).close_stale(event["id"])
         if resources is not None:
             await service.reconcile(event["id"], resources)
 

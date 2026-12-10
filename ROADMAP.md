@@ -37,3 +37,10 @@ The candidate tracks enrollment order, separates one-time full departure from re
 ## Three-day cleanup
 
 One-time events expire 72 hours after their scheduled end (scheduler cadence five minutes). Terminal occurrence history remains; expired logical events leave active listings and request scoped Host retirement. Recurring series are not deleted after an individual occurrence. Empty events still retire immediately. Imported/unverified Discord resources require separate owner review; no automatic deletion based on names.
+
+## Phase 3 — optional event participation applications (#18)
+
+Draft native one-time application domain, separate from Event Team applications.
+See [phase handoff](EVENT_APPLICATIONS_HANDOFF.md) for private data boundaries,
+public contract proposal, recurring-scope decision, Host adapter, test and
+rollback gates. No deployment or release approval.

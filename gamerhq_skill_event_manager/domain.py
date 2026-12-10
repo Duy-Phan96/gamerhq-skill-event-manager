@@ -5,6 +5,8 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .application_policy import APPLICATION_REQUIRED, DIRECT_JOIN, questions
+
 DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -57,6 +59,8 @@ class EventConfig:
     voiceLeadMinutes: int = 15
     remindersEnabled: bool | None = None
     voiceOpenLeadMinutes: int | None = None
+    participationMode: str = DIRECT_JOIN
+    applicationQuestions: tuple[dict, ...] = ()
 
     @classmethod
     def parse(cls, payload):
@@ -71,6 +75,7 @@ class EventConfig:
         if any(type(day) is not int or not 0 <= day <= 6 for day in days):
             raise ValueError("Weekdays must be integers from 0 through 6.")
         values["weekdays"] = tuple(sorted(set(days)))
+        values["applicationQuestions"] = tuple(questions(values.get("applicationQuestions", [])))
         try:
             event = cls(**values)
         except TypeError as exc:
@@ -95,6 +100,12 @@ class EventConfig:
             raise ValueError("Use a valid date, HH:MM local time and IANA timezone.") from exc
         if event.visibility not in ("public", "private"):
             raise ValueError("Choose public or private visibility.")
+        if event.participationMode not in (DIRECT_JOIN, APPLICATION_REQUIRED):
+            raise ValueError("Choose Direct Join or Application Required.")
+        if event.participationMode == APPLICATION_REQUIRED and event.kind != "once":
+            raise ValueError("Applications for recurring events are not available yet.")
+        if event.participationMode == DIRECT_JOIN and event.applicationQuestions:
+            raise ValueError("Application questions require Application Required.")
         integer(event.maxPlayers, "Maximum players", 1, 500)
         integer(event.durationMinutes, "Duration", 1, 1440)
         integer(event.voiceLeadMinutes, "Voice lead time", 0, 120)
@@ -110,6 +121,12 @@ class EventConfig:
     def to_dict(self):
         result = asdict(self)
         result["weekdays"] = list(self.weekdays)
+        # Preserve old fingerprints, exact default payloads and V1 import shape.
+        if self.participationMode == DIRECT_JOIN:
+            result.pop("participationMode")
+            result.pop("applicationQuestions")
+        else:
+            result["applicationQuestions"] = list(self.applicationQuestions)
         if self.remindersEnabled is None:
             result.pop("remindersEnabled")
         if self.voiceOpenLeadMinutes is None:

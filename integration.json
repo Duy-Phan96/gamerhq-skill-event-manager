@@ -213,5 +213,70 @@
     "newCapabilities": [],
     "productionApproved": false,
     "liveAcceptanceComplete": false
+  },
+  "eventApplicationsCandidate": {
+    "trackingIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/18",
+    "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/19",
+    "baseCommit": "673a7efe0358a292ba9fa9cc65ac472b7690f241",
+    "sdkVersion": "0.3.2",
+    "sdkSha256": "afd992d56d81eccea2db35ea2fd3e7650842e0c13ce1b3999b2e2e2f235f2f9f",
+    "runtimeApi": "1",
+    "newCapabilities": [],
+    "status": "OWNER_SCOPE_APPROVED_RC20_PAIRED_QUALIFICATION_PENDING",
+    "initialDraftCI": {
+      "commit": "3f036757f20505142d4db7121b5c3afdc69d4abb",
+      "run": 48545969716,
+      "portableTestsPerPython": 97,
+      "hostTests": 80,
+      "hostSubtests": 2,
+      "isolatedDockerStage": "PASS",
+      "gatewayStarted": false
+    },
+    "verifiedImplementationCI": {
+      "commit": "b489745ceaa6aba26090fbd5c02426786f05d28f",
+      "run": 48551914770,
+      "status": "PASS",
+      "portableTestsPerPython": 125,
+      "hostCommit": "f4dc4ffcfb069b8bf7a1cd0a3984323fc88b7334",
+      "hostTests": 80,
+      "hostSubtests": 2,
+      "isolatedDockerStage": "PASS",
+      "gatewayStarted": false,
+      "candidateWheelSha256": "7fe0d63af78aa3b43f2599d981d0cc4ed2bcb5c14b2b616262583e30e4851271",
+      "candidateImageSha256": "f5093cdbf6d666076b1fc3a7d8b58ea16a616487b96d1e39e1be20a8785c0b8f",
+      "released": false
+    },
+    "handoffState": "MAINCHAT_INTEGRATION_ACCEPTED",
+    "localGitDiffCheck": "PENDING_AUTHORIZED_CI_CHECKOUT",
+    "exactSuccessorHostPairing": "CI_PENDING",
+    "requiredCompanions": [
+      "Host compact Builder, cards, invitations and private application review/status UI",
+      "Host existing private DM adapter integration with bounded claim/result; owner approval of best-effort no ambiguous resend policy",
+      "Owner review recurring scope, private invite semantics, reapplication and answer retention"
+    ],
+    "productionApproved": false,
+    "liveAcceptanceComplete": false,
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/457",
+    "coordinationIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/453",
+    "reviewedSkillSource": "34648024c7ebb2606656529e2301c93744f91b2a",
+    "skillVersion": "0.1.6",
+    "candidateHostCommit": "827c7a5ae004e633f3f9b02222a766adcc6776b3",
+    "ownerScopeApproved": true,
+    "ownerApprovalDate": "2026-12-10",
+    "ownerApprovalEvidence": "https://github.com/Duy-Phan96/GamerHQ/issues/453#issuecomment-7589175674",
+    "productScope": {
+      "defaultMode": "direct_join",
+      "applicationRequired": "native-one-time-only",
+      "privateInvitation": "application-eligibility-not-admission",
+      "questionLimit": 5,
+      "pendingReservesSeat": false,
+      "declined": "terminal",
+      "reapplicationLimit": 5,
+      "preserveMembers": true,
+      "reviewer": "current-event-owner",
+      "terminalAnswers": "redacted",
+      "dm": "single-best-effort-attempt-no-ambiguous-resend",
+      "web": "blocked"
+    }
   }
 }
