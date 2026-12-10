@@ -17,9 +17,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - name: Check reviewed Skill diff
-        run: git diff --check 673a7efe0358a292ba9fa9cc65ac472b7690f241 HEAD
+        env:
+          SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SKILL_SOURCE_HEAD"
+          git diff --check 673a7efe0358a292ba9fa9cc65ac472b7690f241 HEAD
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -40,9 +46,11 @@ jobs:
     env:
       HOST_COMMIT: 827c7a5ae004e633f3f9b02222a766adcc6776b3
       HOST_BASE: b9ff1512331024c8dc775c469ab5ca080d1f8a70
-      SKILL_BASE: 673a7efe0358a292ba9fa9cc65ac472b7690f241
+      SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -64,6 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SKILL_SOURCE_HEAD"
           git clone --no-checkout https://github.com/Duy-Phan96/GamerHQ.git public-host
           git -C public-host checkout --detach "$HOST_COMMIT"
           test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
@@ -113,7 +122,7 @@ jobs:
           record = json.loads(p.read_text())
           record.update(hostCommit=os.environ['HOST_COMMIT'],
               skillCheckout=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
-              skillSourceHead=os.environ.get('GITHUB_SHA'), sdkVersion=os.environ['SDK_VERSION'],
+              skillSourceHead=os.environ['SKILL_SOURCE_HEAD'], sdkVersion=os.environ['SDK_VERSION'],
               sdkSha256='afd992d56d81eccea2db35ea2fd3e7650842e0c13ce1b3999b2e2e2f235f2f9f',
               gitDiffCheck='PASS')
           p.write_text(json.dumps(record, indent=2) + '\n')
