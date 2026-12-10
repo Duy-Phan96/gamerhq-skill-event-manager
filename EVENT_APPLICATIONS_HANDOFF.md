@@ -251,9 +251,89 @@ remove membership to make rollback convenient. Keep all existing backups.
 - Repeat full installed-wheel Host/SDK matrix and review exact candidate hashes.
   No release, live deployment or acceptance is authorized by this draft.
 
-## Evidence and limitations
-New offline tests are proposed in tests/test_applications.py. Existing CI
-uses published checksum-pinned SDK, Python 3.12/3.14 and immutable Host checkout.
-CI status must be read from this PR's exact head. No manual Discord tests run.
-Do not declare PHASE_3_READY_FOR_INTEGRATION until all independent gates pass
-and remaining decisions/paired Host work are explicitly reviewed.
+## Final Skill handoff — 2026-12-10
+
+Status: PHASE_3_DRAFT_TESTS_PASS. The implemented Skill scope is frozen
+for review; no further product features are needed for this candidate.
+The PR is a draft, not an approved release or deployment. Mainchat owns the
+decision to start integration. All source changes stay in this Skill repository.
+
+### Immutable implementation evidence
+
+- Implementation commit: `b489745ceaa6aba26090fbd5c02426786f05d28f`.
+- Base / unchanged main: `673a7efe0358a292ba9fa9cc65ac472b7690f241`.
+- Draft PR: https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/19
+- CI: https://github.com/Duy-Phan96/gamerhq-skill-event-manager/actions/runs/48551914770
+  completed SUCCESS for the implementation commit.
+- Python 3.12 and 3.14: 125 tests each, including conformance and existing
+  regression suites. pip check and wheel/sdist packaging PASS.
+- Installed-wheel CI: 80 Host tests and 2 subtests PASS against immutable
+  Host checkout `f4dc4ffcfb069b8bf7a1cd0a3984323fc88b7334`, not RC19.
+- Isolated Docker probe PASS; gatewayStarted=false. Candidate CI-only wheel
+  SHA256 `7fe0d63af78aa3b43f2599d981d0cc4ed2bcb5c14b2b616262583e30e4851271`;
+  image SHA256
+  `f5093cdbf6d666076b1fc3a7d8b58ea16a616487b96d1e39e1be20a8785c0b8f`.
+  These identify test artifacts only, not a released 0.1.6.
+- SDK 0.3.2 published wheel SHA256
+  `afd992d56d81eccea2db35ea2fd3e7650842e0c13ce1b3999b2e2e2f235f2f9f`.
+  Runtime API 1 and four existing capabilities unchanged.
+- Complete GitHub comparison inspected: all 12 changed files; patch added
+  and deleted line counts match metadata. No added trailing whitespace,
+  space-before-tab indentation, conflict markers or extra blank EOF lines.
+  Local `git diff --check` is **not** executed: the workspace has Git but
+  cannot resolve github.com and has no private repo checkout. Re-run in the
+  authorized checkout before approving.
+- Documentation-only follow-up commit changes this handoff and
+  integration.json, not the implementation. Its own exact-head CI and
+  comparison must also be checked via PR #19. No manual Discord tests run.
+
+### Product review: bounded first slice, not approved by implication
+
+The defaults below are candidate decisions, not newly granted owner approval.
+Review them together rather than expanding scope before integration.
+
+| Topic | Candidate behavior | Deferred alternative |
+| --- | --- | --- |
+| Recurring / imported events | Direct Join only | Explicit series vs occurrence application policy; legacy share-code consent |
+| Private events | Current invitation permits applying; never bypass review | Preapproval or access by share code |
+| Questions | Zero to five; optional or required; bounded free text | Templates, attachments, sensitive personal data |
+| Capacity | Pending uses no seat; new applications and approvals blocked when full | Waitlist or reservations |
+| Decision authority | Current event owner only; existing host transfer | Staff override or Event Team |
+| Reapplication | Declined terminal; withdrawn/accepted-but-left may reapply, at most five attempts | Host reopen / other limits |
+| Existing members | Keep membership and session registration | No forced reapplication |
+| Retention | Redact answers on terminal state; keep status and submitted title | Account erasure/retention policy review |
+| Notice | Best-effort private DM for accept/decline; no ambiguous resend | Guaranteed delivery / audited retry design |
+
+### Mainchat integration sequence and stop conditions
+
+1. Preserve RC19 and the independently tracked VPS/release work. Start a
+   separate reviewed successor integration only after Mainchat authorizes it.
+2. Check exact draft head, all CI, and local `git diff --check` from the
+   authorized checkout. Confirm the bounded product scope above. Freeze
+   approved Skill source; do not silently reuse the 0.1.5 release identity.
+3. Implement companion Host adapter in its owning repo: extend the existing
+   builder/settings, public card, invitation, My Events and EventActions.
+   Use the existing resource reconciliation and DM helper. No parallel event
+   creator, new commands, duplicate cards, channels or scheduler. Gate all
+   new operations on the complete manifest contract set and trusted actor.
+   Do not expose notification claim/result through browser management routes.
+   If a new public SDK contract proves necessary, stop and review it first;
+   no such change is needed for the candidate design.
+4. Qualify exact paired source with the existing installed-wheel matrix and
+   new adapter tests (including the no-duplication, authorization, privacy,
+   failure and retry cases above). Pairing with the older CI Host is regression
+   evidence only; it is not acceptance of the RC19 successor. Capture exact
+   commits, hashes, companion PRs and approvals in integration metadata.
+5. Follow existing independent Skill release policy only after review,
+   then approved Host pin/migration, Web if authorized, staging qualification,
+   and production approval as separate Mainchat-controlled steps. Do not
+   activate application_required until compatible UI and access gates exist.
+   No deployment or release permission follows from this handoff.
+6. For rollback, test a matched pre-upgrade backup and review intervening
+   events/membership/Discord effects. No destructive downgrade, data deletion,
+   permission expansion or replacement of resource identities. Stop on any
+   mismatch, missing companion, unclear owner decision or failed test.
+
+Do not declare PHASE_3_READY_FOR_INTEGRATION until the independent checkout
+gate and remaining decisions/dependencies are explicitly reviewed. This
+handoff is sufficient to start that review; it is not live acceptance.

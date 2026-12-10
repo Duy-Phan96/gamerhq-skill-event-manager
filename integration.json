@@ -232,6 +232,23 @@
       "isolatedDockerStage": "PASS",
       "gatewayStarted": false
     },
+    "verifiedImplementationCI": {
+      "commit": "b489745ceaa6aba26090fbd5c02426786f05d28f",
+      "run": 48551914770,
+      "status": "PASS",
+      "portableTestsPerPython": 125,
+      "hostCommit": "f4dc4ffcfb069b8bf7a1cd0a3984323fc88b7334",
+      "hostTests": 80,
+      "hostSubtests": 2,
+      "isolatedDockerStage": "PASS",
+      "gatewayStarted": false,
+      "candidateWheelSha256": "7fe0d63af78aa3b43f2599d981d0cc4ed2bcb5c14b2b616262583e30e4851271",
+      "candidateImageSha256": "f5093cdbf6d666076b1fc3a7d8b58ea16a616487b96d1e39e1be20a8785c0b8f",
+      "released": false
+    },
+    "handoffState": "PHASE_3_DRAFT_TESTS_PASS",
+    "localGitDiffCheck": "NOT_EXECUTED_NO_AUTHORIZED_LOCAL_CHECKOUT",
+    "exactSuccessorHostPairing": "PENDING",
     "requiredCompanions": [
       "Host compact Builder, cards, invitations and private application review/status UI",
       "Host existing private DM adapter integration with bounded claim/result; owner approval of best-effort no ambiguous resend policy",
