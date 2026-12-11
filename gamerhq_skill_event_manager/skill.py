@@ -14,6 +14,10 @@ from .application_policy import editor_policy, requires_application
 from .service import DEFAULT_INVITATION_TTL_HOURS, EventService
 from . import official_authority as official
 from .completion import COMPLETION_OPERATIONS, CompletionService
+from .moderation import MODERATION_OPERATIONS, ModerationService
+from .direct_invites import can_issue, DirectInviteService, INVITE_OPERATIONS
+from .voice_lifecycle import handle_voice_join
+from .reminders import REMINDER_OPERATIONS, ReminderService
 
 PREFIX = "event-manager."
 OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
@@ -24,7 +28,7 @@ OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "
     "application-preview", "application-submit", "application-get", "application-mine",
     "application-list", "application-review", "application-withdraw",
     "application-notification-claim", "application-notification-result",
-    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS
+    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS + ("voice-join",) + REMINDER_OPERATIONS
 APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("application-"))
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
@@ -93,7 +97,7 @@ SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write
 
 
 class EventManagerSkill:
-    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.8", runtime_api_version="1",
+    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.9", runtime_api_version="1",
         description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
         permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
@@ -120,6 +124,14 @@ class EventManagerSkill:
         actor = getattr(ctx, "actor_id", None)
         if op in COMPLETION_OPERATIONS:
             return await CompletionService(service).handle(ctx, op, payload)
+        if op in MODERATION_OPERATIONS:
+            return await ModerationService(service).handle(ctx, op, payload)
+        if op in INVITE_OPERATIONS:
+            return await DirectInviteService(service).handle(ctx, op, payload)
+        if op == "voice-join":
+            return await handle_voice_join(ctx, service, payload)
+        if op in REMINDER_OPERATIONS:
+            return await ReminderService(service).handle(ctx, op, payload)
         if op == "official-mine":
             await official.require(ctx, official.ORGANIZE)
             admin = await official.allows(ctx, official.ADMINISTER)
@@ -292,13 +304,16 @@ class EventManagerSkill:
                 payload["ownerId"] = str(actor)
             event = await service.create(await consent_payload(service, payload),
                                          legacy_retry_payload=payload if actor is None else None,
-                                         official=classification)
+                                         official=classification,
+                                         direct_invites=type(actor) is int and 0 < actor < 2**64)
             await service.materialize(event["id"])
             return {"event": event, "synchronizationPending": True}
         if op == "update":
             payload, classification, existing = await official.editor_payload(ctx, service, op, payload)
+            issue_direct = await can_issue(ctx, existing)
             event = await service.update(await consent_payload(service, payload),
-                                         expected_event=existing if classification else None)
+                                         expected_event=existing if classification or issue_direct else None,
+                                         direct_invites=issue_direct)
             return {"event": event, "synchronizationPending": True}
         event = await service.get(payload["eventId"])
         if event.get("official") is True:
