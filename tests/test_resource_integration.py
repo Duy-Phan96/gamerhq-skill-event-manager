@@ -61,13 +61,19 @@ def test_voice_identity_is_occurrence_scoped_and_retired_only_through_host_port(
         service = EventService(Storage(), clock=lambda: now)
         event = await service.create({**config(voiceEnabled=True, autoEnroll=True).to_dict(), "members": ["10"], "ownerId": "10"})
         rows = await service.materialize(event["id"])
+        first = rows[0]
+        key = "voice:" + first["id"]
         resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "100", "messageId": "200"}),
-            ensure_voice=AsyncMock(return_value={"channelId": "300"}), retire_voice=AsyncMock(return_value=True))
+            ensure_voice=AsyncMock(return_value={"channelId": "300", "resourceKey": key}),
+            retire_voice=AsyncMock(return_value=True))
         await service.reconcile(event["id"], resources)
+        resources.ensure_voice.assert_not_awaited()
+        await service.join_voice(event["id"], resources, actor=10, start_at=first["startAt"],
+                                 event_revision=event["revision"], occurrence_revision=first["revision"])
         await service.reconcile(event["id"], resources)
         assert resources.ensure_voice.await_args_list[0].kwargs["key"] == resources.ensure_voice.await_args_list[1].kwargs["key"]
         first = (await service.occurrences(event["id"]))[0]
-        assert first["voice"] == {"channelId": "300"}
+        assert first["voice"] == {"channelId": "300", "resourceKey": key}
         active = await service.transition(event["id"], first["startAt"], "active", revision=first["revision"])
         await service.transition(event["id"], first["startAt"], "completed", revision=active["revision"], attendance=["10"])
         await service.reconcile(event["id"], resources)
@@ -82,12 +88,16 @@ def test_disabling_chat_and_reminders_does_not_disable_temporary_voice():
         service = EventService(Storage(), clock=lambda: now)
         event = await service.create({**config(chatEnabled=False, voiceEnabled=True, remindersEnabled=False,
             voiceOpenLeadMinutes=5).to_dict(), "ownerId": "10"})
+        first = (await service.materialize(event["id"]))[0]
         resources = SimpleNamespace(ensure_area=AsyncMock(),
-            ensure_voice=AsyncMock(return_value={"channelId": "300"}))
+            ensure_voice=AsyncMock(return_value={"channelId": "300", "resourceKey": "voice:" + first["id"]}))
         await service.reconcile(event["id"], resources)
         resources.ensure_voice.assert_not_awaited()
         now = timestamp("2030-01-07T18:55")
         await service.reconcile(event["id"], resources)
+        resources.ensure_voice.assert_not_awaited()
+        await service.join_voice(event["id"], resources, actor=10, start_at=first["startAt"],
+                                 event_revision=event["revision"], occurrence_revision=first["revision"])
         resources.ensure_voice.assert_awaited_once()
         resources.ensure_area.assert_not_awaited()
     asyncio.run(scenario())
@@ -99,12 +109,14 @@ def test_restart_retires_voice_and_only_deleted_native_area(status):
         start = timestamp("2030-01-07T18:50")
         storage = Storage()
         service = EventService(storage, clock=lambda: start)
-        event = await service.create({**config(voiceEnabled=True).to_dict()})
+        event = await service.create({**config(voiceEnabled=True).to_dict(), "ownerId": "10"})
         first = (await service.materialize(event["id"]))[0]
-        await service.transition(event["id"], first["startAt"], "active", revision=1)
+        first = await service.transition(event["id"], first["startAt"], "active", revision=1)
         resources = SimpleNamespace(ensure_area=AsyncMock(return_value={"channelId": "100"}),
-            ensure_voice=AsyncMock(return_value={"channelId": "300"}), retire_voice=AsyncMock(return_value=True),
-            retire_area=AsyncMock(return_value=True))
+            ensure_voice=AsyncMock(return_value={"channelId": "300", "resourceKey": "voice:" + first["id"]}),
+            retire_voice=AsyncMock(return_value=True), retire_area=AsyncMock(return_value=True))
+        await service.join_voice(event["id"], resources, actor=10, start_at=first["startAt"],
+                                 event_revision=event["revision"], occurrence_revision=first["revision"])
         await service.reconcile(event["id"], resources)
         await service.set_status(event["id"], 1, status, retire_native=status == "deleted")
         resources.ensure_area.reset_mock()
