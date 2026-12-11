@@ -14,6 +14,7 @@ from skill_runtime import ManagementConflictError
 from .domain import EventConfig, integer, member_ids
 from .application_policy import DIRECT_JOIN, requires_application, terms
 from .completion import lifecycle_evidence
+from .direct_invites import chat_grants, revise_grants, prune_grants
 
 ID = re.compile(r"^[a-zA-Z0-9-]{1,64}$")
 SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
@@ -178,7 +179,7 @@ class EventService:
     def supplied_order(value):
         return [part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value
 
-    async def create(self, payload, *, event_id=None, legacy_retry_payload=None, official=False):
+    async def create(self, payload, *, event_id=None, legacy_retry_payload=None, official=False, direct_invites=False):
         # Internal domain seam only. Public management calls never supply this
         # keyword; the future authorized Host/Skill contract must own that gate.
         if type(official) is not bool:
@@ -213,6 +214,7 @@ class EventService:
                 event["applicationInviteGenerations"] = dict.fromkeys(event["invited"], 1)
         order = ([event["ownerId"]] if event.get("ownerId") else []) + list(self.supplied_order(payload.get("members", [])))
         event["enrollmentOrder"] = self.enrollment_order(event, event["members"], order)
+        revise_grants({}, event, issue=direct_invites)
         if existing or not await self.storage.compare_and_set(self.key(event_id), None, event):
             existing = existing or await self.get(event_id)
             if (supplied_id is not None
@@ -234,7 +236,7 @@ class EventService:
             raise ManagementConflictError("Event already exists.")
         return self.present(event)
 
-    async def update(self, payload, *, accepting_invitee=None, application_acceptance=None, expected_event=None):
+    async def update(self, payload, *, accepting_invitee=None, application_acceptance=None, expected_event=None, direct_invites=False):
         before = await self.refresh_invitations(await self.get(payload["eventId"]))
         if expected_event is not None and before != expected_event:
             raise ManagementConflictError("Event changed. Reopen applications.")
@@ -303,6 +305,7 @@ class EventService:
             self.supplied_order(payload.get("members", after["members"])))
         if removed or before.get("revokedAccess"):
             after["revokedAccess"] = sorted((set(before.get("revokedAccess", ())) | removed) - set(after["members"]))
+        revise_grants(before, after, issue=direct_invites)
         if added or removed or changed_schedule:
             for row in await self.occurrences(before["id"]):
                 dormant = row["status"] == "cancelled" and row.get("cancellationReason") == "schedule_changed"
@@ -395,6 +398,7 @@ class EventService:
                 after.update(deletionReason="manual_delete_legacy" if imported else "manual_delete")
             after.update(invited=[], invitationExpiresAt={})
             after.pop("applicationInviteGenerations", None)
+            prune_grants(after)
             roster_key = "roster.v2:" + event_id
             checks[roster_key] = await self.storage.get(roster_key)
             for row in await self.occurrences(event_id):
@@ -425,6 +429,7 @@ class EventService:
         after = {**before, "deletionReason": "manual_delete", "invited": [],
                  "invitationExpiresAt": {}, "revision": revision + 1}
         after.pop("applicationInviteGenerations", None)
+        prune_grants(after)
         if not await self.storage.transact(
                 checks={self.key(event_id): before, "effect.v1:" + event_id: None},
                 writes={self.key(event_id): after, **self.change_record(before)}):
@@ -459,6 +464,7 @@ class EventService:
         after = {**event, "status": "deleted", "deletionReason": "retention_expired",
                  "revision": event["revision"] + 1, "invited": [], "invitationExpiresAt": {}}
         after.pop("applicationInviteGenerations", None)
+        prune_grants(after)
         checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
         checks.update({"occurrence.v2:" + row["id"]: row for row in rows})
         if not await self.storage.transact(checks=checks,
@@ -502,6 +508,8 @@ class EventService:
             allowed = set(event["members"]) | ({event["ownerId"]} if event.get("ownerId") else set())
             if current:
                 allowed.update(set(current["participants"]) - set(event.get("revokedAccess", ())))
+            grants = chat_grants(event, now) if current else {}
+            allowed.update(grants)
             preview = self.present(event, occurrences=occurrences)
             text = f"**{config.name}**\n"
             if config.game:
@@ -531,6 +539,8 @@ class EventService:
             if area is None:
                 return event
             after = {**event, "chat": dict(area)}
+            if "directInviteGenerations" in event or "directInviteSynced" in event:
+                after["directInviteSynced"] = grants if area.get("resourceKey") == event["resourceKey"] else {}
             if not await self.storage.transact(checks={self.key(event_id): event, lock_key: token}, writes={self.key(event_id): after}):
                 raise ManagementConflictError("Event changed during synchronization.")
             return after
@@ -755,6 +765,7 @@ class EventService:
         if "applicationInviteGenerations" in event:
             after["applicationInviteGenerations"] = {
                 user: generation for user, generation in event["applicationInviteGenerations"].items() if user in pending}
+        prune_grants(after)
         writes = {key: after}
         if pending != event["invited"]:
             after["revision"] += 1
@@ -794,7 +805,8 @@ class EventService:
             "members": event["members"] + ([actor] if accept else []),
             "invited": [user for user in self.pending_invitee_ids(event) if user != actor]},
             accepting_invitee=actor if accept else None)
-        return {"state": "accepted" if accept else "declined", "synchronizationPending": accept}
+        return {"state": "accepted" if accept else "declined",
+                "synchronizationPending": accept or actor in event.get("directInviteGenerations", {})}
 
     async def leave_event(self, event, actor, *, revision=None, start_at=None):
         event_id = event["id"]
@@ -843,6 +855,7 @@ class EventService:
         if not remaining:
             after.update(status="deleted", deletionReason="empty_event", invited=[], invitationExpiresAt={})
             after.pop("applicationInviteGenerations", None)
+        prune_grants(after)
         checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
         writes = {self.key(event_id): after, roster_key: {"revision": str(uuid.uuid4())}, **self.change_record(event)}
         for row in rows:

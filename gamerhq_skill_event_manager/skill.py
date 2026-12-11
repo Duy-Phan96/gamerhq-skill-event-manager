@@ -15,6 +15,7 @@ from .service import DEFAULT_INVITATION_TTL_HOURS, EventService
 from . import official_authority as official
 from .completion import COMPLETION_OPERATIONS, CompletionService
 from .moderation import MODERATION_OPERATIONS, ModerationService
+from .direct_invites import can_issue
 
 PREFIX = "event-manager."
 OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
@@ -295,13 +296,16 @@ class EventManagerSkill:
                 payload["ownerId"] = str(actor)
             event = await service.create(await consent_payload(service, payload),
                                          legacy_retry_payload=payload if actor is None else None,
-                                         official=classification)
+                                         official=classification,
+                                         direct_invites=type(actor) is int and 0 < actor < 2**64)
             await service.materialize(event["id"])
             return {"event": event, "synchronizationPending": True}
         if op == "update":
             payload, classification, existing = await official.editor_payload(ctx, service, op, payload)
+            issue_direct = await can_issue(ctx, existing)
             event = await service.update(await consent_payload(service, payload),
-                                         expected_event=existing if classification else None)
+                                         expected_event=existing if classification or issue_direct else None,
+                                         direct_invites=issue_direct)
             return {"event": event, "synchronizationPending": True}
         event = await service.get(payload["eventId"])
         if event.get("official") is True:
