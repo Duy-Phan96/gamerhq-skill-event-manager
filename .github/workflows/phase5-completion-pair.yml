@@ -16,9 +16,9 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: 94e2a3f8874c6989666b3cc2131aa130a4df5811
-      HOST_BASE: f4bedf775716601a373260da0201df489743e4a6
-      PROGRESSION_COMMIT: 1d1ae38c83cccb5ed85b0e3ed40e18fbec9d7c1f
+      HOST_COMMIT: 7092c83de54967293eceab1493053b84201dad13
+      HOST_BASE: cb47da077e8cac7fec8b6a1ea973a9ba3565f2ce
+      PROGRESSION_COMMIT: 1234680fa11bfda4afe151ebfdd7c24d1a25f160
       EVENT_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +51,7 @@ jobs:
           python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/phase5-wheels/*.whl
           python -m pip check
           cp ci/host_phase5_completion_test.py.in public-host/tests/test_phase5_native_completion_pair.py
+          cp ci/host_official_pair_test.py.in public-host/tests/test_official_pair_candidate.py
       - name: Run real Runtime and SQLite delivery tests
         working-directory: public-host
         run: |
@@ -69,5 +70,28 @@ jobs:
           raise SystemExit(pytest.main(["-q","tests/test_phase5_native_completion_pair.py",
               "tests/test_progression_completion_bridge.py","tests/test_progression_event_completion.py",
               "tests/test_progression_admin.py","tests/test_progression_voice_windows.py",
-              "tests/test_event_skill_discord.py","tests/test_official_event_ui.py"]))
+              "tests/test_event_skill_discord.py","tests/test_official_event_ui.py",
+              "tests/test_official_pair_candidate.py","tests/test_management_actor_authority.py",
+              "tests/test_rc22_progression_role_pair.py","tests/test_progression_extraction_readiness.py"]))
           PY
+      - name: Record exact offline pair evidence
+        if: success()
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "phase5-wheels"
+          wheels = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.glob("*.whl")}
+          assert len(wheels) == 3
+          assert set(wheels) == {"gamerhq_skill_sdk-0.3.3-py3-none-any.whl",
+              "gamerhq_skill_event_manager-0.1.8-py3-none-any.whl",
+              "gamerhq_skill_xp_progression-0.3.0-py3-none-any.whl"}
+          record = dict(hostCommit=os.environ["HOST_COMMIT"], eventCommit=os.environ["EVENT_SOURCE_HEAD"],
+              progressionCommit=os.environ["PROGRESSION_COMMIT"], wheels=wheels, offlinePair="PASS",
+              gatewayStarted=False, releasePublished=False, productionApproved=False)
+          pathlib.Path("phase5-pair-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase5-pair-evidence-${{ matrix.python }}
+          path: phase5-pair-evidence.json
+          if-no-files-found: error

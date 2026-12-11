@@ -312,8 +312,13 @@
     "skillVersion": "0.1.8",
     "publishedSdkVersion": "0.3.3",
     "publishedSdkSha256": "5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57",
-    "status": "ISOLATED_SOURCE_CANDIDATE_CI_PENDING",
+    "status": "RELEASE_PREPARATION_AUTHORIZED_EXACT_PAIR_CI_PENDING",
     "productionApproved": false,
-    "liveAcceptanceComplete": false
+    "liveAcceptanceComplete": false,
+    "hostQualificationPR": "https://github.com/Duy-Phan96/GamerHQ/pull/506",
+    "hostQualificationCommit": "7092c83de54967293eceab1493053b84201dad13",
+    "progressionSuccessorPR": "https://github.com/Duy-Phan96/gamerhq-skill-xp-progression/pull/34",
+    "progressionSuccessorCommit": "1234680fa11bfda4afe151ebfdd7c24d1a25f160",
+    "sourceCandidateCommit": "c647a50541839a60bd3ee0709c926b6155055330"
   }
 }
