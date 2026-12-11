@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8 — Unreleased Phase 5 completion evidence candidate
+
+- Capture native lifecycle host/classification/timestamps, explicit host attestation and durable pending receipt/acknowledgement. No automatic XP or registration-based awards, no new capability or scheduler. Host connection and owner acceptance remain pending.
+
 ## 0.1.7 — RC21 qualification candidate
 
 - Add official event classification, authorized organizer management and reviewed reassignment.

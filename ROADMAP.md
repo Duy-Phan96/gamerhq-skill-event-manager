@@ -56,3 +56,7 @@ compatibility, Host adapter and release gates.
 Paired official management source contracts added; Host SDK release and
 Event Builder/dashboard adapter, exact paired integration and live acceptance
 remain pending. No new user commands or deployment.
+
+## Phase 5 — confirmed event completion evidence
+
+Unreleased isolated 0.1.8 candidate based on published 0.1.7, coordinated by Host #458. See [completion contract handoff](COMPLETION_EVIDENCE_HANDOFF.md). No XP writes, no automatic award from lifecycle or registration, no new SDK capability. Host confirmation UI and durable delivery binding, owner policy review and exact paired acceptance remain required.

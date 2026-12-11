@@ -1,0 +1,133 @@
+"""Real installed Event Manager + Progression + Host runtime offline acceptance."""
+import asyncio
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import discord
+import pytest
+
+from database import db, tenants
+from hosts.gamerhq.skill_runtime import GamerHQSkillRuntime
+from hosts.gamerhq.skill_packages import load_external_skill_packages
+from services import progression_completion as bridge
+from skill_runtime.runtime.management_router import SkillManagementError
+import gamerhq_skill_event_manager.service as domain
+
+
+def test_native_attestation_to_xp_and_restart_after_lost_ack(tmp_path):
+    async def scenario():
+        def guild_for(ident):
+            guild=SimpleNamespace(id=ident,owner_id=10,channels=[],roles=[])
+            guild.me=SimpleNamespace(guild_permissions=discord.Permissions.all())
+            members={uid:SimpleNamespace(id=uid,guild=guild,bot=False,roles=[],
+                guild_permissions=discord.Permissions.none(),display_name=f"Player {uid}",
+                joined_at=None) for uid in (10,20,30)}
+            guild.get_member=members.get
+            guild.fetch_member=AsyncMock(side_effect=members.__getitem__)
+            return guild
+        guilds={i:guild_for(i) for i in (1,2)}
+        bot=SimpleNamespace(guilds=list(guilds.values()),get_guild=guilds.get)
+        primary=tmp_path/"primary.sqlite"
+        clock=[int(datetime(2030,1,6,tzinfo=timezone.utc).timestamp())]
+        with patch.object(db,"DB_PATH",primary), patch.object(domain,"time",SimpleNamespace(time=lambda:clock[0])), \
+                patch("services.server_log_service.emit",new=AsyncMock(return_value=True)):
+            db.init_db()
+            store=tenants.GuildTenantStore(primary_guild=1,primary_database=primary,
+                tenant_directory=tmp_path/"tenants",additional_guilds=(2,))
+            assert store.provision(2)
+            runtime=GamerHQSkillRuntime(bot)
+            bot.skill_runtime=runtime
+            async def boot(current, *, restore=False):
+                report=load_external_skill_packages(current,("event-manager","progression"))
+                assert set(report.loaded)=={"event-manager","progression"} and not report.unavailable
+                assert current.registry.get("event-manager").manifest.version=="0.1.8"
+                assert current.registry.get("progression").manifest.version=="0.3.0"
+                await current.register_all()
+                for gid in guilds:
+                    with store.scope(gid):
+                        if restore:
+                            assert set(await current.restore_guild(guild_id=gid))=={"event-manager","progression"}
+                        else:
+                            for sid in ("event-manager","progression"):
+                                await current.install_skill(guild_id=gid,skill_id=sid)
+                                await current.enable_skill(guild_id=gid,skill_id=sid)
+                            db.set_setting(bridge.activation_key(gid),str(clock[0]))
+            async def call(gid,skill,op,payload=None,actor=None):
+                return await bot.skill_runtime.call_management(guild_id=gid,skill_id=skill,
+                    contract_id=f"{skill}.{op}.v1",payload=dict(payload or {}),actor_id=actor)
+            await boot(runtime)
+            try:
+                with store.scope(1):
+                    draft={**(await call(1,"event-manager","describe",actor=10))["defaultDraft"],
+                        "name":"Confirmed raid","kind":"once","weekdays":[],
+                        "startDate":"2030-01-07","localTime":"19:00","timezone":"UTC",
+                        "visibility":"private","official":True,"chatEnabled":False,"voiceEnabled":False,
+                        "durationMinutes":60,"requestId":"confirmed-pair"}
+                    event=(await call(1,"event-manager","create",draft,actor=10))["event"]
+                    eid=event["id"]
+                    # Register the two peers using the existing invitation/consent path.
+                    edit={**event["config"],"eventId":eid,"revision":event["revision"],
+                        "members":list(event["members"]),"invited":["20","30"]}
+                    await call(1,"event-manager","update",edit,actor=10)
+                    for uid in (20,30):
+                        state=(await call(1,"event-manager","get",{"eventId":eid},actor=10))["state"]
+                        await call(1,"event-manager","invite-response",{
+                            "eventId":eid,"revision":state["revision"],"accept":True},actor=uid)
+                    state=(await call(1,"event-manager","get",{"eventId":eid},actor=10))["state"]
+                    row,=(await call(1,"event-manager","history",{"eventId":eid}))["occurrences"]
+                    assert set(row["participants"])=={"10","20","30"}
+                    clock[0]=row["startAt"]
+                    row=(await call(1,"event-manager","transition",{"eventId":eid,"startAt":row["startAt"],
+                        "revision":row["revision"],"status":"active"},actor=10))["occurrence"]
+                    clock[0]+=3600
+                    row=(await call(1,"event-manager","transition",{"eventId":eid,"startAt":row["startAt"],
+                        "revision":row["revision"],"status":"completed"},actor=10))["occurrence"]
+                    assert not (await call(1,"event-manager","completion-pending"))["receipts"]
+                    request={"eventId":eid,"startAt":row["startAt"],"eventRevision":state["revision"],"revision":row["revision"]}
+                    with pytest.raises(SkillManagementError):
+                        await call(1,"event-manager","completion-preview",request,actor=20)
+                    preview=await call(1,"event-manager","completion-preview",request,actor=10)
+                    assert set(preview["participants"])=={"10","20","30"}
+                    result=await call(1,"event-manager","completion-confirm",{**request,
+                        "attendance":["10","20"],"hostSuccessful":True},actor=10)
+                    assert result["confirmed"]
+                    receipt,=(await call(1,"event-manager","completion-pending"))["receipts"]
+                    assert receipt["attendance"]==["10","20"] and receipt["official"] is True
+                    with pytest.raises(SkillManagementError):
+                        await call(1,"event-manager","completion-ack",{"receiptId":receipt["receiptId"]},actor=10)
+                    original_call=runtime.call_management
+                    async def lost_ack(**kw):
+                        if kw["contract_id"]=="event-manager.completion-ack.v1":
+                            raise TimeoutError("synthetic transport loss before acknowledgement")
+                        return await original_call(**kw)
+                    with patch.object(runtime,"call_management",side_effect=lost_ack):
+                        await bridge.deliver_page(bot,guilds[1],now=clock[0])
+                    assert len((await call(1,"event-manager","completion-pending"))["receipts"])==1
+                    status=await call(1,"progression","member-status",actor=10)
+                    assert status["sourceXp"]["communityEvent"]==50 and status["sourceXp"]["eventHost"]==40
+                    assert (await call(1,"progression","member-status",actor=20))["sourceXp"]["communityEvent"]==50
+                    assert (await call(1,"progression","member-status",actor=30))["totalXp"]==0
+                with store.scope(2):
+                    assert not (await call(2,"event-manager","completion-pending"))["receipts"]
+                    assert (await call(2,"progression","member-status",actor=10))["totalXp"]==0
+                    with pytest.raises(SkillManagementError):
+                        await call(2,"event-manager","completion-ack",{"receiptId":receipt["receiptId"]})
+                # Fresh runtime, durable pending pointer and atomic XP receipts.
+                restarted=GamerHQSkillRuntime(bot)
+                bot.skill_runtime=restarted
+                await boot(restarted,restore=True)
+                with store.scope(1):
+                    await bridge.deliver_page(bot,guilds[1],now=clock[0])
+                    assert (await call(1,"progression","member-status",actor=10))==status
+                    assert not (await call(1,"event-manager","completion-pending"))["receipts"]
+                    await bridge.deliver_page(bot,guilds[1],now=clock[0])
+                    assert (await call(1,"progression","member-status",actor=10))==status
+                    await restarted.manager.stop_guild(guild_id=1)
+                with store.scope(2):
+                    await restarted.manager.stop_guild(guild_id=2)
+            finally:
+                for gid in guilds:
+                    with store.scope(gid):
+                        await runtime.manager.stop_guild(guild_id=gid)
+    asyncio.run(scenario())
