@@ -344,7 +344,7 @@
     "releasedBaseCommit": "1523b2d4e7702943bb5d630afc69766ef70fca55",
     "releasedBaseTree": "fdd3a031633c6760c1bdfd225dcc045d35eddaaf",
     "sourceCandidateCommit": "86e6c8bf3997f3b142ff33e6e6e5f356a61d4b12",
-    "hostCompanionCommit": "84c0e1a0cc5084e2721c889e6fa3ac8b450aded2",
+    "hostCompanionCommit": "61db3d7525a2cd42d93dfabe873209679e487a22",
     "hostCompanionBranch": "feat/503-event-experience-host-pair",
     "qualificationBranch": "qualification/503-event-experience-019",
     "phase5RegressionHost": "7092c83de54967293eceab1493053b84201dad13",
