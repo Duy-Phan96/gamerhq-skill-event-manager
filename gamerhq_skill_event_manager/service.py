@@ -913,7 +913,8 @@ class EventService:
                                restore_actor=actor if action == "join" else None)
         return "You joined the next session." if action == "join" else "You left the next session."
 
-    async def transition(self, event_id, start_at, status, *, revision, attendance=None, event_revision=None):
+    async def transition(self, event_id, start_at, status, *, revision, attendance=None, event_revision=None,
+                         moderation_audit=None):
         event = await self.get(event_id)
         if event_revision is not None and event_revision != event["revision"]:
             raise ManagementConflictError("Event changed before the occurrence transition.")
@@ -935,7 +936,23 @@ class EventService:
             after["attendance"] = member_ids(attendance)
             if not set(after["attendance"]).issubset(before["participants"]):
                 raise ValueError("Attendance must belong to this occurrence's participants.")
-        if not await self.storage.transact(checks={self.key(event_id): event, "effect.v1:" + event_id: None, key: before}, writes={key: after}):
+        checks = {self.key(event_id): event, "effect.v1:" + event_id: None, key: before}
+        writes = {key: after}
+        if moderation_audit is not None:
+            # Internal continuation of the trusted moderator contract, never a
+            # caller-supplied field on the existing transition API.
+            if (status != "cancelled" or type(event_revision) is not int
+                    or event["status"] != "active" or event["config"]["visibility"] != "public"
+                    or event.get("official") is True
+                    or before["startAt"] + before.get("configSnapshot", event["config"])["durationMinutes"] * 60 <= self.clock()):
+                raise ValueError("Lobby is unavailable for moderation.")
+            audit_key = f"moderation.v1:{before['id']}:{revision}"
+            checks[audit_key] = None
+            writes[audit_key] = {"eventId": event_id, "startAt": before["startAt"],
+                                 "eventRevision": event_revision, "occurrenceRevision": revision,
+                                 "actorId": moderation_audit["actorId"], "reason": moderation_audit["reason"],
+                                 "action": "cancelled", "at": self.clock()}
+        if not await self.storage.transact(checks=checks, writes=writes):
             raise ManagementConflictError("Occurrence changed; reload.")
         return after
 

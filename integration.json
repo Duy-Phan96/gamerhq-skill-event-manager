@@ -320,5 +320,26 @@
     "progressionSuccessorPR": "https://github.com/Duy-Phan96/gamerhq-skill-xp-progression/pull/34",
     "progressionSuccessorCommit": "1234680fa11bfda4afe151ebfdd7c24d1a25f160",
     "sourceCandidateCommit": "c647a50541839a60bd3ee0709c926b6155055330"
+  },
+  "eventExperienceCandidate": {
+    "trackingIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/24",
+    "hostIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/503",
+    "ownerAuthorization": "https://github.com/Duy-Phan96/GamerHQ/issues/503#issuecomment-7635810678",
+    "baseCommit": "394c0c38e24f3621b37084c0041e18b16dac7d2d",
+    "phase5ReleasePrerequisite": "0.1.8 actual accepted lineage; no modification to #23",
+    "skillVersion": "0.1.9",
+    "sdkVersion": "0.3.3",
+    "hostQualificationPR": "https://github.com/Duy-Phan96/GamerHQ/pull/507",
+    "hostQualificationCommit": "63c3ebf9b922ac5e36f89a8fac622bf8e83825fe",
+    "newCapabilities": [],
+    "status": "MODERATION_SOURCE_PREPARED_CI_PENDING",
+    "productionApproved": false,
+    "liveAcceptanceComplete": false,
+    "requiredCompanions": [
+      "Host reviewed moderator authority and sanitized UI/ACL migration",
+      "Direct invite entitlement and durable notice contract",
+      "On-demand voice lifecycle and verified Host resource adapter",
+      "Exact post-Phase5 Host/Progression pair and successor CI identity updates"
+    ]
   }
 }
