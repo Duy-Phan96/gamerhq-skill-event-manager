@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from skill_runtime import ManagementConflictError
 from .domain import EventConfig, integer, member_ids
 from .application_policy import DIRECT_JOIN, requires_application, terms
+from .completion import lifecycle_evidence
 
 ID = re.compile(r"^[a-zA-Z0-9-]{1,64}$")
 SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
@@ -927,6 +928,7 @@ class EventService:
         if type(revision) is not int or revision != before["revision"]:
             raise ManagementConflictError("Occurrence changed; reload.")
         after = {**before, "status": status, "revision": revision + 1}
+        lifecycle_evidence(event, before, after, now=self.clock())
         if attendance is not None:
             if status != "completed":
                 raise ValueError("Record attendance only when completing an occurrence.")
