@@ -15,6 +15,7 @@ from .domain import EventConfig, integer, member_ids
 from .application_policy import DIRECT_JOIN, requires_application, terms
 from .completion import lifecycle_evidence
 from .direct_invites import chat_grants, revise_grants, prune_grants
+from .voice_lifecycle import voice_members, valid_voice, initial_grace, join_candidate
 
 ID = re.compile(r"^[a-zA-Z0-9-]{1,64}$")
 SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
@@ -472,6 +473,40 @@ class EventService:
             raise ManagementConflictError("Event changed before scheduled cleanup; retry.")
         return after
 
+    async def join_voice(self, event_id, resources, *, actor, start_at, event_revision, occurrence_revision):
+        """Use the existing per-event effect claim, not a second resource registry."""
+        event = await self.get(event_id)
+        now = self.clock()
+        row = join_candidate(event, self.current_session(event, await self.occurrences(event_id), now),
+                             actor, start_at, event_revision, occurrence_revision)
+        event_key, row_key = self.key(event_id), "occurrence.v2:" + row["id"]
+        lock_key = "effect.v1:" + event_id
+        token = {"token": str(uuid.uuid4()), "startedAt": now}
+        if not await self.storage.transact(checks={event_key: event, row_key: row, lock_key: None},
+                                           writes={lock_key: token}):
+            raise ManagementConflictError("Event synchronization is in progress; retry.")
+        try:
+            now = self.clock()
+            # Recheck elapsed time after acquiring the claim. Ordinary writes,
+            # scheduler transitions and resource reconciliation share this lock.
+            join_candidate(event, self.current_session(event, await self.occurrences(event_id), now),
+                           actor, start_at, event_revision, occurrence_revision)
+            key = "voice:" + row["id"]
+            voice = await resources.ensure_voice(key=key, name=event["config"]["name"],
+                                                 member_ids=voice_members(event, row))
+            if not valid_voice(voice, key):
+                raise ValueError("Host could not verify the event voice resource.")
+            after = {**row, "voice": dict(voice), "voiceJoinGraceUntil": initial_grace(self.clock())}
+            if not await self.storage.transact(checks={event_key: event, row_key: row, lock_key: token},
+                                               writes={row_key: after}):
+                raise ManagementConflictError("Event changed during voice synchronization.")
+            if self.current_session(event, [row], self.clock()) is None:
+                raise ValueError("This event session has ended.")
+            return {"eventId": event_id, "startAt": row["startAt"], "channelId": voice["channelId"],
+                    "resourceKey": key, "joinGraceUntil": after["voiceJoinGraceUntil"]}
+        finally:
+            await self.storage.transact(checks={lock_key: token}, writes={lock_key: None})
+
     async def reconcile(self, event_id, resources):
         await self.materialize(event_id)
         event = await self.get(event_id)
@@ -483,10 +518,32 @@ class EventService:
             config = EventConfig.parse(event["config"])
             occurrences = await self.occurrences(event_id)
             for row in occurrences:
-                if row.get("voice") and (row["status"] in ("completed", "cancelled") or event["status"] == "deleted" or not config.voiceEnabled):
-                    if await resources.retire_voice(key="voice:" + row["id"]):
-                        await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
-                            writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
+                if not row.get("voice"):
+                    continue
+                key = "voice:" + row["id"]
+                terminal = (row["status"] in ("completed", "cancelled") or event["status"] == "deleted"
+                            or not config.voiceEnabled)
+                # Existing Host retire port must return False for occupied,
+                # unknown or legacy-owned resources. The companion Host adds
+                # continuous empty-observation/rejoin protection.
+                grace = row.get("voiceJoinGraceUntil", 0)
+                if terminal or self.clock() >= grace:
+                    if await resources.retire_voice(key=key):
+                        after = {**row, "voice": None}
+                        after.pop("voiceJoinGraceUntil", None)
+                        row_key = "occurrence.v2:" + row["id"]
+                        if not await self.storage.transact(checks={lock_key: token, row_key: row},
+                                                           writes={row_key: after}):
+                            raise ManagementConflictError("Voice changed during cleanup.")
+                        continue
+                # Existing occupied rooms retain their identity. Reconcile
+                # current ACLs using the same port; the Host companion must
+                # fail closed for a lost existing channel during this refresh.
+                if not terminal and row["status"] in ("scheduled", "active"):
+                    voice = await resources.ensure_voice(key=key, name=config.name,
+                                                         member_ids=voice_members(event, row))
+                    if not valid_voice(voice, key) or voice["channelId"] != row["voice"].get("channelId"):
+                        raise ValueError("Existing event voice identity changed; Host review required.")
             if event["status"] == "deleted" and event.get("deletionReason") in ("empty_event", "retention_expired", "manual_delete"):
                 if event.get("areaRetired"):
                     return event
@@ -527,15 +584,6 @@ class EventService:
                 area = await resources.ensure_area(key=event["resourceKey"], name=config.name,
                     visibility=config.visibility, member_ids=tuple(sorted(int(value) for value in allowed)),
                     chat_enabled=config.chatEnabled and event["status"] != "deleted", overview=text[:4000])
-            voice_lead = config.voiceLeadMinutes if config.voiceOpenLeadMinutes is None else config.voiceOpenLeadMinutes
-            if current and event["status"] == "active" and config.voiceEnabled and now >= current["startAt"] - voice_lead * 60:
-                voice_members = set(current["participants"]) - set(event.get("revokedAccess", ()))
-                if event.get("ownerId"):
-                    voice_members.add(event["ownerId"])
-                voice = await resources.ensure_voice(key="voice:" + current["id"], name=config.name,
-                    member_ids=tuple(sorted(int(value) for value in voice_members)))
-                await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + current["id"]: current},
-                    writes={"occurrence.v2:" + current["id"]: {**current, "voice": dict(voice)}})
             if area is None:
                 return event
             after = {**event, "chat": dict(area)}

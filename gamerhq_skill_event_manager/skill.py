@@ -16,6 +16,7 @@ from . import official_authority as official
 from .completion import COMPLETION_OPERATIONS, CompletionService
 from .moderation import MODERATION_OPERATIONS, ModerationService
 from .direct_invites import can_issue, DirectInviteService, INVITE_OPERATIONS
+from .voice_lifecycle import handle_voice_join
 
 PREFIX = "event-manager."
 OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
@@ -26,7 +27,7 @@ OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "
     "application-preview", "application-submit", "application-get", "application-mine",
     "application-list", "application-review", "application-withdraw",
     "application-notification-claim", "application-notification-result",
-    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS
+    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS + ("voice-join",)
 APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("application-"))
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
@@ -126,6 +127,8 @@ class EventManagerSkill:
             return await ModerationService(service).handle(ctx, op, payload)
         if op in INVITE_OPERATIONS:
             return await DirectInviteService(service).handle(ctx, op, payload)
+        if op == "voice-join":
+            return await handle_voice_join(ctx, service, payload)
         if op == "official-mine":
             await official.require(ctx, official.ORGANIZE)
             admin = await official.allows(ctx, official.ADMINISTER)
