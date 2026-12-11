@@ -129,3 +129,22 @@ only while pending, then are redacted; no application answers are copied into
 Event/occurrence state, public posts or change history. The existing scheduler
 closes stale pending records. See [Phase 3 handoff](EVENT_APPLICATIONS_HANDOFF.md)
 for unresolved recurrence semantics, Host integration, migration and rollback.
+
+
+## Official event foundation (Phase 4, not public)
+
+The existing Event record may carry an internal additive official marker. Its
+assigned organizer is the existing ownerId. Internal reassignment uses the
+existing atomic event/roster/effect checks and change history, never grants
+membership. Normal automatic host transfer is blocked for official events with
+remaining participants. Public authorization and paired Host API negotiation
+are pending; no public route can create official records in this slice. See
+[official event handoff](OFFICIAL_EVENTS_HANDOFF.md).
+
+
+The paired official authority candidate adds no static capabilities. It consumes
+an optional management actor policy from the Host context; old SDKs deny
+privileged official operations. Trusted Host projections remain actorless,
+member-private official lists are filtered and existing Phase 3 decision
+operations require current official organizer authority in addition to the
+existing owner-only domain check. No paired release approval.

@@ -44,3 +44,19 @@ Draft native one-time application domain, separate from Event Team applications.
 See [phase handoff](EVENT_APPLICATIONS_HANDOFF.md) for private data boundaries,
 public contract proposal, recurring-scope decision, Host adapter, test and
 rollback gates. No deployment or release approval.
+
+
+## Phase 4 — Official Events (Host #459/#463)
+
+Internal canonical classification and revision-checked organizer assignment
+foundation in development. No public activation or new management contract.
+See [official event handoff](OFFICIAL_EVENTS_HANDOFF.md) for trusted authority,
+compatibility, Host adapter and release gates.
+
+Paired official management source contracts added; Host SDK release and
+Event Builder/dashboard adapter, exact paired integration and live acceptance
+remain pending. No new user commands or deployment.
+
+## Phase 5 — confirmed event completion evidence
+
+Unreleased isolated 0.1.8 candidate based on published 0.1.7, coordinated by Host #458. See [completion contract handoff](COMPLETION_EVIDENCE_HANDOFF.md). No XP writes, no automatic award from lifecycle or registration, no new SDK capability. Host confirmation UI and durable delivery binding, owner policy review and exact paired acceptance remain required.
