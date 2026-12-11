@@ -22,8 +22,8 @@ def request(item, target):
 
 async def fixture(storage, clock, **changes):
     service = EventService(storage, clock=clock)
-    event = await service.create({**config(remindersEnabled=True, voiceEnabled=True,
-        voiceLeadMinutes=15, **changes).to_dict(), "ownerId": "10", "members": ["11"],
+    event = await service.create({**config(**({"remindersEnabled": True, "voiceEnabled": True,
+        "voiceLeadMinutes": 15} | changes)).to_dict(), "ownerId": "10", "members": ["11"],
         "invited": ["20"], "requestId": "raid"})
     await service.materialize(event["id"])
     key = service.key(event["id"])
@@ -96,4 +96,39 @@ def test_cancelled_paused_revoked_and_ended_reminder_rejected():
             assert not (await skill.handle(context(storage), "reminder-claim", request(item, "chat")))["sendAuthorized"]
             now = START + 1
             assert await skill.handle(context(storage), "reminders-due", {}) == {"reminders": []}
+    run(scenario)
+
+
+def test_zero_minute_lead_at_start_survives_scheduled_to_active_transition():
+    async def scenario():
+        storage = Storage()
+        now = START - 1
+        service = await fixture(storage, lambda: now, voiceLeadMinutes=0)
+        with patch("gamerhq_skill_event_manager.service.time.time", side_effect=lambda: now):
+            skill = create_skill()
+            assert await skill.handle(context(storage), "reminders-due", {}) == {"reminders": []}
+            now = START
+            row = (await service.occurrences("raid"))[0]
+            await service.transition("raid", row["startAt"], "active", revision=row["revision"])
+            item = (await skill.handle(context(storage), "reminders-due", {}))["reminders"][0]
+            assert item["sendBefore"] == START + 60
+            assert (await skill.handle(context(storage), "reminder-claim", request(item, "chat")))["sendAuthorized"]
+            now += 60
+            assert await skill.handle(context(storage), "reminders-due", {}) == {"reminders": []}
+    run(scenario)
+
+
+def test_reminders_disabled_and_chat_disabled_are_independent():
+    async def scenario():
+        now = START - 30
+        for enabled in (False, True):
+            storage = Storage()
+            await fixture(storage, lambda: now, remindersEnabled=enabled, chatEnabled=False, voiceEnabled=False)
+            with patch("gamerhq_skill_event_manager.service.time.time", return_value=now):
+                result = await create_skill().handle(context(storage), "reminders-due", {})
+                if enabled:
+                    assert result["reminders"][0]["targets"] == ["10", "11"]
+                    assert result["reminders"][0]["card"] is None
+                else:
+                    assert result == {"reminders": []}
     run(scenario)

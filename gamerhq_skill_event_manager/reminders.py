@@ -1,16 +1,27 @@
 """Host-only dispatch reservations for the existing event reminder preference."""
-from skill_runtime import ManagementConflictError
-
 from .direct_invites import canonical_member
 
 REMINDER_OPERATIONS = ("reminders-due", "reminder-claim")
 
 
+def send_before(event, row):
+    start = row["startAt"]
+    # A configured zero-minute lead means at start, not silently disabled.
+    # Limit the late window to one minute and never exceed session end.
+    if event["config"]["voiceLeadMinutes"] == 0:
+        return min(start + 60, start + row.get("configSnapshot", event["config"])["durationMinutes"] * 60)
+    return start
+
+
 def due(event, row, now):
     config = event["config"]
-    return (event["status"] == "active" and row is not None and row["status"] == "scheduled"
-            and config.get("remindersEnabled", config.get("voiceEnabled", False)) is True
-            and row["startAt"] - config["voiceLeadMinutes"] * 60 <= now < row["startAt"])
+    if (event["status"] != "active" or row is None
+            or config.get("remindersEnabled", config.get("voiceEnabled", False)) is not True):
+        return False
+    lead = config["voiceLeadMinutes"]
+    statuses = ("scheduled", "active") if lead == 0 else ("scheduled",)
+    return (row["status"] in statuses
+            and row["startAt"] - lead * 60 <= now < send_before(event, row))
 
 
 def targets(event, row):
@@ -47,7 +58,8 @@ class ReminderService:
     def project(self, event, row):
         return {"eventId": event["id"], "name": event["config"]["name"], "startAt": row["startAt"],
                 "eventRevision": event["revision"], "occurrenceRevision": row["revision"],
-                "voiceEnabled": event["config"]["voiceEnabled"], "card": card(event)}
+                "voiceEnabled": event["config"]["voiceEnabled"], "card": card(event),
+                "sendBefore": send_before(event, row)}
 
     async def handle(self, ctx, op, payload):
         # The trusted Host's existing system invocation only. The Web adapter
@@ -59,7 +71,8 @@ class ReminderService:
             if payload != {}:
                 raise ValueError("Unexpected reminder query.")
             result = []
-            for event in await self.events.list():
+            for item in await self.events.list():
+                event = await self.events.get(item["id"])
                 row = await self.current(event)
                 if row is None:
                     continue
