@@ -1,0 +1,73 @@
+name: Phase 5 dual-Skill offline qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/phase5-completion-pair.yml'
+      - 'ci/host_phase5_completion_test.py.in'
+      - 'gamerhq_skill_event_manager/**'
+      - 'pyproject.toml'
+permissions:
+  contents: read
+jobs:
+  completion-pair:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
+    env:
+      HOST_COMMIT: 94e2a3f8874c6989666b3cc2131aa130a4df5811
+      HOST_BASE: f4bedf775716601a373260da0201df489743e4a6
+      PROGRESSION_COMMIT: 1d1ae38c83cccb5ed85b0e3ed40e18fbec9d7c1f
+      EVENT_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build exact isolated candidate wheels
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EVENT_SOURCE_HEAD"
+          git diff --check 9d3657da26d18ebebab226941c6c28c72221d156 HEAD
+          git clone --no-checkout https://github.com/Duy-Phan96/GamerHQ.git public-host
+          git -C public-host checkout --detach "$HOST_COMMIT"
+          test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
+          git -C public-host diff --check "$HOST_BASE" "$HOST_COMMIT"
+          git clone --no-checkout https://github.com/Duy-Phan96/gamerhq-skill-xp-progression.git progression-source
+          git -C progression-source checkout --detach "$PROGRESSION_COMMIT"
+          test "$(git -C progression-source rev-parse HEAD)" = "$PROGRESSION_COMMIT"
+          python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
+          mkdir -p "$RUNNER_TEMP/phase5-wheels"
+          sdk_requirement=$(grep '^gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/' requirements-ci.txt)
+          python -m pip download --no-deps --dest "$RUNNER_TEMP/phase5-wheels" "$sdk_requirement"
+          printf '%s  %s\n' 5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57 "$RUNNER_TEMP/phase5-wheels/gamerhq_skill_sdk-0.3.3-py3-none-any.whl" | sha256sum --check --strict
+          python -m pip wheel --no-deps --no-build-isolation . ./progression-source --wheel-dir "$RUNNER_TEMP/phase5-wheels"
+          sha256sum "$RUNNER_TEMP"/phase5-wheels/*.whl
+          python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/phase5-wheels/*.whl
+          python -m pip check
+          cp ci/host_phase5_completion_test.py.in public-host/tests/test_phase5_native_completion_pair.py
+      - name: Run real Runtime and SQLite delivery tests
+        working-directory: public-host
+        run: |
+          python -I - <<'PY'
+          import sys, pathlib
+          from importlib.metadata import version
+          import skill_runtime, gamerhq_skill_event_manager, gamerhq_skill_xp_progression
+          import pytest
+          root = pathlib.Path.cwd().resolve()
+          for package in (skill_runtime, gamerhq_skill_event_manager, gamerhq_skill_xp_progression):
+              assert not pathlib.Path(package.__file__).resolve().is_relative_to(root.parent), package.__file__
+          assert version("gamerhq-skill-sdk") == "0.3.3"
+          assert version("gamerhq-skill-event-manager") == "0.1.8"
+          assert version("gamerhq-skill-xp-progression") == "0.3.0"
+          sys.path.insert(0,str(root))
+          raise SystemExit(pytest.main(["-q","tests/test_phase5_native_completion_pair.py",
+              "tests/test_progression_completion_bridge.py","tests/test_progression_event_completion.py",
+              "tests/test_progression_admin.py","tests/test_progression_voice_windows.py",
+              "tests/test_event_skill_discord.py","tests/test_official_event_ui.py"]))
+          PY
