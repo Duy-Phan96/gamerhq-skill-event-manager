@@ -38,7 +38,12 @@ def test_new_invite_is_chat_only_and_decline_revokes_access():
         service = EventService(storage, clock=lambda: NOW)
         port = resources(state["id"])
         assert state["members"] == ["10"] and state["invited"] == ["20"]
-        assert chat_grants(state, NOW) == {"20": 1}
+        # The public presentation intentionally hides internal invitation expiry.
+        assert "invitationExpiresAt" not in state
+        assert state["directInviteGenerations"] == {"20": 1}
+        stored = await service.get(state["id"])
+        assert stored["invitationExpiresAt"] == {"20": NOW + 3600}
+        assert chat_grants(stored, NOW) == {"20": 1}
         await service.reconcile(state["id"], port)
         assert port.ensure_area.await_args.kwargs["member_ids"] == (10, 20)
         assert all(row["participants"] == ["10"] and row["attendance"] == []
@@ -64,7 +69,11 @@ def test_old_invites_do_not_gain_new_rights_on_upgrade_or_unrelated_edit():
         with patch("gamerhq_skill_event_manager.service.time.time", return_value=NOW):
             edited = (await create_skill().handle(context(storage), "update",
                 {**state["config"], "eventId": "raid", "revision": 1, "invited": ["20", "30"]}))["event"]
-        assert chat_grants(edited, NOW) == {"30": 2}
+        assert "invitationExpiresAt" not in edited
+        assert edited["directInviteGenerations"] == {"30": 2}
+        stored = await service.get("raid")
+        assert set(stored["invitationExpiresAt"]) == {"20", "30"}
+        assert chat_grants(stored, NOW) == {"30": 2}
         await service.reconcile("raid", port)
         assert port.ensure_area.await_args.kwargs["member_ids"] == (10, 30)
     run(scenario)

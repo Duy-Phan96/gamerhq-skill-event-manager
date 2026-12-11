@@ -64,6 +64,8 @@ def test_confirm_cancels_only_reviewed_occurrence_and_audits_atomically():
         storage = Storage()
         service = EventService(storage, clock=lambda: NOW)
         state = await event(service, "public")
+        stored = await service.get(state["id"])
+        assert "invitationExpiresAt" in stored and "invitationExpiresAt" not in state
         original = await service.occurrences(state["id"])
         skill = create_skill()
         ctx = context(storage)
@@ -88,7 +90,7 @@ def test_confirm_cancels_only_reviewed_occurrence_and_audits_atomically():
             assert not any(key.startswith("moderation.v1:") for key in storage.data)
             storage.data.pop(lock)
             assert (await skill.handle(ctx, "lobby-close-confirm", payload))["state"] == "cancelled"
-            assert await service.get(state["id"]) == state
+            assert await service.get(state["id"]) == stored
             after = await service.occurrences(state["id"])
             assert after[0]["status"] == "cancelled" and after[0]["attendance"] == []
             assert after[0]["participants"] == original[0]["participants"]
