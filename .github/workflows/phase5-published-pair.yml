@@ -1,0 +1,165 @@
+name: Phase 5 published wheel pair (offline only)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/phase5-published-pair.yml'
+permissions:
+  contents: read
+jobs:
+  published-pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
+    env:
+      EVENT_COMMIT: 1523b2d4e7702943bb5d630afc69766ef70fca55
+      XP_COMMIT: fa5b21ecb904fe0da0b5361720d34547d99de8f8
+      HOST_COMMIT: 7092c83de54967293eceab1493053b84201dad13
+      HOST_BASE: cb47da077e8cac7fec8b6a1ea973a9ba3565f2ce
+      SDK_SHA256: 5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57
+      EVENT_SHA256: c88906344401d582e903f6900782cd90983a19629d0234328af05c6f58e0b7b7
+      XP_SHA256: e07c16b28aa975d3032166c8e51088d1bbf876607e7fab2bfda9af64659aca9d
+      QUALIFICATION_HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify exact sources and isolated qualification change
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QUALIFICATION_HEAD"
+          test "$(git rev-parse "$EVENT_COMMIT")" = "$EVENT_COMMIT"
+          test "$(git diff --name-only "$EVENT_COMMIT" HEAD)" = '.github/workflows/phase5-published-pair.yml'
+          git diff --check "$EVENT_COMMIT" HEAD
+          git clone --no-checkout https://github.com/Duy-Phan96/GamerHQ.git public-host
+          git -C public-host checkout --detach "$HOST_COMMIT"
+          test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
+          git -C public-host diff --check "$HOST_BASE" "$HOST_COMMIT"
+          git clone --no-checkout https://github.com/Duy-Phan96/gamerhq-skill-xp-progression.git progression-source
+          git -C progression-source checkout --detach "$XP_COMMIT"
+          test "$(git -C progression-source rev-parse HEAD)" = "$XP_COMMIT"
+      - name: Download exact released packages (private assets stay in private CI)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/phase5-published"
+          mkdir -p "$w/event" "$w/xp" "$w/sdk"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.1.8" --jq '.object.sha')" = "$EVENT_COMMIT"
+          test "$(gh api repos/Duy-Phan96/gamerhq-skill-xp-progression/git/ref/tags/v0.3.0 --jq '.object.sha')" = "$XP_COMMIT"
+          gh release download v0.1.8 --repo "$GITHUB_REPOSITORY" --dir "$w/event" \
+            --pattern 'gamerhq_skill_event_manager-0.1.8-py3-none-any.whl' \
+            --pattern 'gamerhq_skill_event_manager-0.1.8.tar.gz' --pattern SHA256SUMS
+          xp_url=https://github.com/Duy-Phan96/gamerhq-skill-xp-progression/releases/download/v0.3.0
+          for name in gamerhq_skill_xp_progression-0.3.0-py3-none-any.whl gamerhq_skill_xp_progression-0.3.0.tar.gz SHA256SUMS.txt; do
+            curl --fail --silent --show-error --location "$xp_url/$name" --output "$w/xp/$name"
+          done
+          curl --fail --silent --show-error --location \
+            https://github.com/Duy-Phan96/GamerHQ/releases/download/skill-sdk-v0.3.3/gamerhq_skill_sdk-0.3.3-py3-none-any.whl \
+            --output "$w/sdk/gamerhq_skill_sdk-0.3.3-py3-none-any.whl"
+          (cd "$w/event"; printf '%s  %s\n' \
+            "$EVENT_SHA256" gamerhq_skill_event_manager-0.1.8-py3-none-any.whl \
+            c3ccdb434306879bf85f823bd023baeed69fe3ac189a3897f52706c04946d561 gamerhq_skill_event_manager-0.1.8.tar.gz \
+            e82d776533a31b87c872fda3de635ac7229f15eb96bd0f4f3303c2a12200b29e SHA256SUMS | sha256sum --strict -c
+            sha256sum --strict -c SHA256SUMS)
+          (cd "$w/xp"; printf '%s  %s\n' \
+            "$XP_SHA256" gamerhq_skill_xp_progression-0.3.0-py3-none-any.whl \
+            c21ccb078964bcb21b2920cd874235e0068069a997c0ea25537795d84548ff00 gamerhq_skill_xp_progression-0.3.0.tar.gz \
+            d4c0878e52b1e4ebe8dab2ce82dae1a4c3cb138526ed5ee04dc3f82e5633d1b2 SHA256SUMS.txt | sha256sum --strict -c
+            sha256sum --strict -c SHA256SUMS.txt)
+          printf '%s  %s\n' "$SDK_SHA256" "$w/sdk/gamerhq_skill_sdk-0.3.3-py3-none-any.whl" | sha256sum --strict -c
+      - name: Verify wheel identities and all packaged source bytes before installation
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, os, pathlib, subprocess, sys
+          from zipfile import ZipFile
+          root = pathlib.Path.cwd()
+          wheelroot = pathlib.Path(os.environ["RUNNER_TEMP"]) / "phase5-published"
+          specs = [
+            ("event", root, os.environ["EVENT_COMMIT"], "gamerhq_skill_event_manager", "gamerhq-skill-event-manager", "0.1.8", "EVENT_SHA256"),
+            ("xp", root / "progression-source", os.environ["XP_COMMIT"], "gamerhq_skill_xp_progression", "gamerhq-skill-xp-progression", "0.3.0", "XP_SHA256"),
+            ("sdk", root / "public-host", os.environ["HOST_COMMIT"], "skill_runtime", "gamerhq-skill-sdk", "0.3.3", "SDK_SHA256"),
+          ]
+          sys.path.insert(0, str(root / "public-host"))
+          from hosts.gamerhq.skill_artifacts import verify_wheel
+          for folder, repo, commit, prefix, dist, version, digestkey in specs:
+              wheel, = (wheelroot / folder).glob("*.whl")
+              print(verify_wheel(wheel, distribution=dist, version=version, sha256=os.environ[digestkey]))
+              def git(*args):
+                  return subprocess.check_output(["git", "-C", str(repo), *args])
+              names = set(git("ls-tree", "-r", "--name-only", commit, "--", prefix + "/").decode().splitlines())
+              assert names
+              with ZipFile(wheel) as archive:
+                  actual = {name for name in archive.namelist() if name.startswith(prefix + "/") and not name.endswith("/")}
+                  assert actual == names, (dist, sorted(names - actual), sorted(actual - names))
+                  assert not [name for name in archive.namelist() if not name.startswith(prefix + "/") and ".dist-info/" not in name], dist
+                  for name in names:
+                      assert archive.read(name) == git("show", commit + ":" + name), (dist, name)
+              print(dist, "SOURCE_BYTES_PASS", len(names))
+          PY
+      - name: Install only released pair and checksum-pinned SDK
+        run: |
+          set -euo pipefail
+          python -m pip install -r public-host/requirements.lock pytest==9.1.1 setuptools==80.9.0 wheel==0.45.1
+          grep -v '^gamerhq-skill-xp-progression @' public-host/requirements-skills.lock > "$RUNNER_TEMP/other-skills.lock"
+          python -m pip install --no-deps -r "$RUNNER_TEMP/other-skills.lock"
+          python -m pip install --no-deps "$RUNNER_TEMP"/phase5-published/*/*.whl
+          python -m pip check
+          cp ci/host_phase5_completion_test.py.in public-host/tests/test_phase5_native_completion_pair.py
+          cp ci/host_official_pair_test.py.in public-host/tests/test_official_pair_candidate.py
+      - name: Verify installed manifests, entry points and actual Runtime SQLite pair
+        working-directory: public-host
+        run: |
+          set -euo pipefail
+          python -I - <<'PY'
+          import pathlib, sys, tomllib
+          from importlib import metadata
+          import skill_runtime, gamerhq_skill_event_manager, gamerhq_skill_xp_progression
+          import pytest
+          root = pathlib.Path.cwd().resolve()
+          for package in (skill_runtime, gamerhq_skill_event_manager, gamerhq_skill_xp_progression):
+              assert not pathlib.Path(package.__file__).resolve().is_relative_to(root.parent), package.__file__
+          assert metadata.version("gamerhq-skill-sdk") == "0.3.3"
+          for sid, dist, version, source in (
+              ("event-manager", "gamerhq-skill-event-manager", "0.1.8", root.parent),
+              ("progression", "gamerhq-skill-xp-progression", "0.3.0", root.parent / "progression-source"),
+          ):
+              assert metadata.version(dist) == version
+              eps = [ep for ep in metadata.entry_points(group="gamerhq.skills") if ep.name == sid]
+              assert len(eps) == 1
+              manifest = eps[0].load()().manifest
+              expected = tomllib.loads((source / "pyproject.toml").read_text())["tool"]["gamerhq"]
+              assert manifest.id == expected["skill-id"] == sid
+              assert manifest.version == version and manifest.runtime_api_version == expected["runtime-api"] == "1"
+              assert set(manifest.permissions) == set(expected["capabilities"])
+              print(sid, version, "MANIFEST_PASS", sorted(manifest.permissions))
+          sys.path.insert(0, str(root))
+          raise SystemExit(pytest.main(["-q", "tests/test_phase5_native_completion_pair.py",
+              "tests/test_progression_completion_bridge.py", "tests/test_progression_event_completion.py",
+              "tests/test_progression_admin.py", "tests/test_progression_voice_windows.py",
+              "tests/test_event_skill_discord.py", "tests/test_official_event_ui.py",
+              "tests/test_official_pair_candidate.py", "tests/test_management_actor_authority.py",
+              "tests/test_rc22_progression_role_pair.py", "tests/test_progression_extraction_readiness.py"]))
+          PY
+      - name: Record published package qualification receipt (no private package upload)
+        if: success()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          record = {key: os.environ[key] for key in ("EVENT_COMMIT", "XP_COMMIT", "HOST_COMMIT", "QUALIFICATION_HEAD", "SDK_SHA256", "EVENT_SHA256", "XP_SHA256")}
+          record.update(publishedPair="PASS", sourceBytes="PASS", manifest="PASS", gatewayStarted=False, productionApproved=False)
+          pathlib.Path("published-pair-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: published-pair-evidence-${{ matrix.python }}
+          path: published-pair-evidence.json
+          if-no-files-found: error
