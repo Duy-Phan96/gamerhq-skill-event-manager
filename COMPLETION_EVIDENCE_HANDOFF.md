@@ -69,3 +69,6 @@ Host attestation UX, trusted pending consumer/ack binding with safe cutover,
 real runtime/SQLite two-tenant integration and duplicate/restart tests,
 reciprocal team role authority review, owner agreement on 72h and manual
 attestation policy, release/backup/capability/live acceptance. No deployment.
+
+## Initial CI
+Source commit 3ea7869243a7a3c2b4a169a6d8074d8566da0618 passed all 139 portable tests on Python 3.12 and 3.14, pip check and packaging. Existing installed-wheel checks still asserted the released 0.1.7 version, so both inherited paired jobs failed at package-version assertion before the substantive tests. New candidate branch updates the exact expected package version to 0.1.8; no skipped assertions or changes to released CI.
