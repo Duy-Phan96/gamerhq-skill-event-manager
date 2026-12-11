@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from skill_runtime import ManagementConflictError
 
 from gamerhq_skill_event_manager import create_skill
 from gamerhq_skill_event_manager.service import EventService
@@ -81,4 +82,53 @@ def test_application_invite_does_not_bypass_approval():
         with pytest.raises(ValueError, match="requires an application"):
             await service.respond_to_invitation("raid", "20", revision=1, accept=True)
         assert (await service.get("raid"))["members"] == ["10"]
+    run(scenario)
+
+
+def test_notification_claim_is_generation_scoped_and_never_resends_on_restart():
+    async def scenario():
+        storage = Storage()
+        await create(storage)
+        now = NOW
+        service = EventService(storage, clock=lambda: now)
+        payload = {"eventId": "raid", "memberId": "20", "generation": 1}
+        with patch("gamerhq_skill_event_manager.service.time.time", side_effect=lambda: now):
+            skill = create_skill()
+            assert not (await skill.handle(context(storage), "invite-notification-claim", payload))["sendAuthorized"]
+            await service.reconcile("raid", resources("raid"))
+            with pytest.raises(PermissionError):
+                await skill.handle(context(storage, actor=30), "invite-notification-claim", payload)
+            claim = await skill.handle(context(storage), "invite-notification-claim", payload)
+            assert claim["sendAuthorized"] and claim["channelId"] == "100"
+            assert claim["resourceKey"] == "event:raid"
+            assert not (await create_skill().handle(context(storage), "invite-notification-claim", payload))["sendAuthorized"]
+            result = {**payload, "attemptId": claim["attemptId"], "delivered": True}
+            assert await skill.handle(context(storage), "invite-notification-result", result) == {"notificationState": "delivered"}
+            assert await skill.handle(context(storage), "invite-notification-result", result) == {"notificationState": "delivered"}
+            with pytest.raises(ManagementConflictError):
+                await skill.handle(context(storage), "invite-notification-result", {**result, "delivered": False})
+            with pytest.raises(ValueError):
+                await skill.handle(context(Storage()), "invite-notification-claim", payload)
+            now += 3600
+            assert not (await skill.handle(context(storage), "invite-notification-claim", payload))["sendAuthorized"]
+            await service.refresh_invitations(await service.get("raid"))
+            await service.reconcile("raid", resources("raid"))
+            assert chat_grants(await service.get("raid"), now) == {}
+    run(scenario)
+
+
+def test_uncertain_notification_cannot_be_reclaimed_after_timeout():
+    async def scenario():
+        storage = Storage()
+        await create(storage)
+        now = NOW
+        service = EventService(storage, clock=lambda: now)
+        await service.reconcile("raid", resources("raid"))
+        payload = {"eventId": "raid", "memberId": "20", "generation": 1}
+        with patch("gamerhq_skill_event_manager.service.time.time", side_effect=lambda: now):
+            claim = await create_skill().handle(context(storage), "invite-notification-claim", payload)
+            assert claim["sendAuthorized"]
+            now += 121
+            assert await create_skill().handle(context(storage), "invite-notification-claim", payload) == {
+                "notificationState": "unconfirmed", "sendAuthorized": False}
     run(scenario)
