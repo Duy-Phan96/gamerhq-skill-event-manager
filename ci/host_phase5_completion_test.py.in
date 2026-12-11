@@ -79,10 +79,10 @@ def test_native_attestation_to_xp_and_restart_after_lost_ack(tmp_path):
                     assert set(row["participants"])=={"10","20","30"}
                     clock[0]=row["startAt"]
                     row=(await call(1,"event-manager","transition",{"eventId":eid,"startAt":row["startAt"],
-                        "revision":row["revision"],"status":"active"}))["occurrence"]
+                        "revision":row["revision"],"status":"active"},actor=10))["occurrence"]
                     clock[0]+=3600
                     row=(await call(1,"event-manager","transition",{"eventId":eid,"startAt":row["startAt"],
-                        "revision":row["revision"],"status":"completed"}))["occurrence"]
+                        "revision":row["revision"],"status":"completed"},actor=10))["occurrence"]
                     assert not (await call(1,"event-manager","completion-pending"))["receipts"]
                     request={"eventId":eid,"startAt":row["startAt"],"eventRevision":state["revision"],"revision":row["revision"]}
                     with pytest.raises(SkillManagementError):
