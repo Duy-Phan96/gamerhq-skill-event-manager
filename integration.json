@@ -332,7 +332,7 @@
     "hostQualificationPR": "https://github.com/Duy-Phan96/GamerHQ/pull/507",
     "hostQualificationCommit": "63c3ebf9b922ac5e36f89a8fac622bf8e83825fe",
     "newCapabilities": [],
-    "status": "MODERATION_SOURCE_PREPARED_CI_PENDING",
+    "status": "DRAFT_OFFLINE_QUALIFICATION_PENDING",
     "productionApproved": false,
     "liveAcceptanceComplete": false,
     "requiredCompanions": [
@@ -340,6 +340,17 @@
       "Direct invite entitlement and durable notice contract",
       "On-demand voice lifecycle and verified Host resource adapter",
       "Exact post-Phase5 Host/Progression pair and successor CI identity updates"
-    ]
+    ],
+    "releasedBaseCommit": "1523b2d4e7702943bb5d630afc69766ef70fca55",
+    "releasedBaseTree": "fdd3a031633c6760c1bdfd225dcc045d35eddaaf",
+    "sourceCandidateCommit": "86e6c8bf3997f3b142ff33e6e6e5f356a61d4b12",
+    "hostCompanionCommit": "84c0e1a0cc5084e2721c889e6fa3ac8b450aded2",
+    "hostCompanionBranch": "feat/503-event-experience-host-pair",
+    "qualificationBranch": "qualification/503-event-experience-019",
+    "phase5RegressionHost": "7092c83de54967293eceab1493053b84201dad13",
+    "progressionVersion": "0.3.0",
+    "progressionCommit": "1234680fa11bfda4afe151ebfdd7c24d1a25f160",
+    "combinedPhase5HostPort": "PENDING_ACCEPTED_RC25_LINEAGE",
+    "released": false
   }
 }
