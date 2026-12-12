@@ -41,7 +41,7 @@ def test_native_attestation_to_xp_and_restart_after_lost_ack(tmp_path):
             async def boot(current, *, restore=False):
                 report=load_external_skill_packages(current,("event-manager","progression"))
                 assert set(report.loaded)=={"event-manager","progression"} and not report.unavailable
-                assert current.registry.get("event-manager").manifest.version=="0.1.9"
+                assert current.registry.get("event-manager").manifest.version=="0.1.10"
                 assert current.registry.get("progression").manifest.version=="0.3.0"
                 await current.register_all()
                 for gid in guilds:
