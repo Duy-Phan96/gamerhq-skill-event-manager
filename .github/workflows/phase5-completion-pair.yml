@@ -1,4 +1,4 @@
-name: Phase 5 dual-Skill offline qualification
+name: Three-component #511 offline qualification
 on:
   pull_request:
     paths:
@@ -16,9 +16,9 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: f90e9542f3a3da74f6467a06abc5af64c0afc617
+      HOST_COMMIT: b7ac22285ab1715775f7deb18bcc7a41b88281ac
       HOST_BASE: cb47da077e8cac7fec8b6a1ea973a9ba3565f2ce
-      PROGRESSION_COMMIT: fa5b21ecb904fe0da0b5361720d34547d99de8f8
+      PROGRESSION_COMMIT: 0ab49e4a250b812bcd2f812de7af1b6bb75bb622
       EVENT_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -43,15 +43,18 @@ jobs:
           sdk_requirement=$(grep '^gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/' requirements-ci.txt)
           python -m pip download --no-deps --dest "$RUNNER_TEMP/phase5-wheels" "$sdk_requirement"
           printf '%s  %s\n' 5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57 "$RUNNER_TEMP/phase5-wheels/gamerhq_skill_sdk-0.3.3-py3-none-any.whl" | sha256sum --check --strict
-          xp_requirement=$(grep '^gamerhq-skill-xp-progression @ https://github.com/Duy-Phan96/gamerhq-skill-xp-progression/releases/download/' public-host/requirements-skills.lock)
-          python -m pip download --no-deps --dest "$RUNNER_TEMP/phase5-wheels" "$xp_requirement"
-          printf '%s  %s\n' e07c16b28aa975d3032166c8e51088d1bbf876607e7fab2bfda9af64659aca9d "$RUNNER_TEMP/phase5-wheels/gamerhq_skill_xp_progression-0.3.0-py3-none-any.whl" | sha256sum --check --strict
+          git clone --no-checkout https://github.com/Duy-Phan96/gamerhq-skill-xp-progression.git "$RUNNER_TEMP/progression-source"
+          git -C "$RUNNER_TEMP/progression-source" checkout --detach "$PROGRESSION_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/progression-source" rev-parse HEAD)" = "$PROGRESSION_COMMIT"
+          git -C "$RUNNER_TEMP/progression-source" diff --check fa5b21ecb904fe0da0b5361720d34547d99de8f8 HEAD
+          python -m pip wheel --no-deps --no-build-isolation "$RUNNER_TEMP/progression-source" --wheel-dir "$RUNNER_TEMP/phase5-wheels"
           python -m pip wheel --no-deps --no-build-isolation . --wheel-dir "$RUNNER_TEMP/phase5-wheels"
           sha256sum "$RUNNER_TEMP"/phase5-wheels/*.whl
           python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/phase5-wheels/*.whl
           python -m pip check
           cp ci/host_phase5_completion_test.py.in public-host/tests/test_phase5_native_completion_pair.py
           cp ci/host_official_pair_test.py.in public-host/tests/test_official_pair_candidate.py
+          cp compatibility/check_511_three_component.py public-host/tests/test_511_three_component.py
       - name: Run real Runtime and SQLite delivery tests
         working-directory: public-host
         run: |
@@ -67,7 +70,7 @@ jobs:
           assert version("gamerhq-skill-event-manager") == "0.1.9"
           assert version("gamerhq-skill-xp-progression") == "0.3.0"
           sys.path.insert(0,str(root))
-          raise SystemExit(pytest.main(["-q","tests/test_phase5_native_completion_pair.py",
+          raise SystemExit(pytest.main(["-q","tests/test_phase5_native_completion_pair.py","tests/test_511_three_component.py",
               "tests/test_progression_completion_bridge.py","tests/test_progression_event_completion.py",
               "tests/test_progression_admin.py","tests/test_progression_voice_windows.py",
               "tests/test_event_skill_discord.py","tests/test_official_event_ui.py",
@@ -88,7 +91,7 @@ jobs:
               "gamerhq_skill_event_manager-0.1.9-py3-none-any.whl",
               "gamerhq_skill_xp_progression-0.3.0-py3-none-any.whl"}
           record = dict(hostCommit=os.environ["HOST_COMMIT"], eventCommit=os.environ["EVENT_SOURCE_HEAD"],
-              progressionCommit=os.environ["PROGRESSION_COMMIT"], wheels=wheels, offlinePair="PASS",
+              progressionCommit=os.environ["PROGRESSION_COMMIT"], wheels=wheels, offlinePair="PASS", qualificationSeamOnly=True, registeredNewRoutes=False,
               gatewayStarted=False, releasePublished=False, productionApproved=False)
           pathlib.Path("phase5-pair-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
           PY
