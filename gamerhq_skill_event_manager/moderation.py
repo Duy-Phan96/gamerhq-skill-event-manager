@@ -1,4 +1,5 @@
 """Bounded public lobby moderation through trusted invocation authority."""
+from collections.abc import Mapping
 from skill_runtime import ManagementConflictError
 
 from . import official_authority as authority
@@ -40,7 +41,7 @@ class ModerationService:
 
     async def preview(self, ctx, payload):
         actor = await self.require(ctx)
-        if not isinstance(payload, dict) or set(payload) != REQUEST_FIELDS:
+        if not isinstance(payload, Mapping) or set(payload) != REQUEST_FIELDS:
             raise ValueError("Choose a lobby and review its closure.")
         start = payload["startAt"]
         reason = payload["reason"]
@@ -84,8 +85,8 @@ class ModerationService:
         if op != "lobby-close-confirm":
             raise ValueError("Unknown moderation operation.")
         actor = await self.require(ctx)
-        if (not isinstance(payload, dict) or set(payload) != {"preview", "confirmed"}
-                or payload["confirmed"] is not True or not isinstance(payload["preview"], dict)):
+        if (not isinstance(payload, Mapping) or set(payload) != {"preview", "confirmed"}
+                or payload["confirmed"] is not True or not isinstance(payload["preview"], Mapping)):
             raise ValueError("Confirm the reviewed lobby closure.")
         proof = payload["preview"]
         if proof.get("actorId") != str(actor) or not REQUEST_FIELDS <= proof.keys():
