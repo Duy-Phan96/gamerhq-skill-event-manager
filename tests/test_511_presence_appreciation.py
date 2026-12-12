@@ -194,3 +194,52 @@ async def test_invalid_recipient_cancellation_and_tenant_isolation():
     store.data[f"occurrence.v2:test:{START}"]["status"] = "cancelled"
     with pytest.raises(PermissionError):
         await ledger.accept(**thanks(recipient="33"))
+
+
+@offline
+async def test_private_statistics_are_actor_bound_read_only_and_tenant_scoped():
+    from types import SimpleNamespace
+    from gamerhq_skill_event_manager.appreciation import private_appreciation_stats
+
+    store, _, presence, ledger = fixture()
+    await qualify(presence, members=("11", "22"))
+    await ledger.accept(**thanks())
+    # Unknown future private data must never cross the projection.
+    store.data["thanks-stats.v1:11"]["privatePeer"] = "22"
+    store.data["thanks-stats.v1:11"]["privateReceipt"] = "secret-receipt"
+    ctx = SimpleNamespace(storage=store, guild_id=123, actor_id=11)
+    before = deepcopy(store.data)
+    expected = {"given": 1, "received": 0, "distinctRecipients": 1, "distinctGivers": 0}
+    assert await private_appreciation_stats(ctx, {}, verified_human_id=11) == expected
+    assert await private_appreciation_stats(ctx, {}, verified_human_id=11) == expected
+    peer = SimpleNamespace(storage=store, guild_id=123, actor_id=22)
+    assert await private_appreciation_stats(peer, {}, verified_human_id=22) == {
+        "given": 0, "received": 1, "distinctRecipients": 0, "distinctGivers": 1}
+    other = SimpleNamespace(storage=Store(), guild_id=456, actor_id=11)
+    assert await private_appreciation_stats(other, {}, verified_human_id=11) == {
+        "given": 0, "received": 0, "distinctRecipients": 0, "distinctGivers": 0}
+    for invalid in ({"memberId": "22"}, {"guildId": 456}, {"verified_human_id": 11}):
+        with pytest.raises(ValueError):
+            await private_appreciation_stats(ctx, invalid, verified_human_id=11)
+    for proof in (None, 22, "11", True):
+        with pytest.raises(PermissionError):
+            await private_appreciation_stats(ctx, {}, verified_human_id=proof)
+    for actor, guild in ((None, 123), (True, 123), (11, None), (11, True)):
+        invalid_ctx = SimpleNamespace(storage=store, actor_id=actor, guild_id=guild)
+        with pytest.raises(PermissionError):
+            await private_appreciation_stats(invalid_ctx, {}, verified_human_id=11)
+    assert store.data == before
+
+
+@offline
+async def test_invalid_stored_counters_never_return_fabricated_totals():
+    store, _, _, ledger = fixture()
+    valid = {"given": 1, "received": 1, "distinctRecipients": 1, "distinctGivers": 1}
+    for invalid in ({}, [], {**valid, "given": True}, {**valid, "received": -1},
+                    {**valid, "distinctRecipients": 2}, {**valid, "distinctGivers": 2},
+                    {**valid, "given": 2**63}, {**valid, "given": "1"}):
+        store.data["thanks-stats.v1:11"] = invalid
+        before = deepcopy(store.data)
+        with pytest.raises(ValueError):
+            await ledger.stats("11")
+        assert store.data == before
