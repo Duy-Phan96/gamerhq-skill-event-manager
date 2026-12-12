@@ -1,4 +1,5 @@
 """Host-only dispatch reservations for the existing event reminder preference."""
+from collections.abc import Mapping
 from .direct_invites import canonical_member
 
 REMINDER_OPERATIONS = ("reminders-due", "reminder-claim")
@@ -89,7 +90,7 @@ class ReminderService:
         if op != "reminder-claim":
             raise ValueError("Unknown reminder operation.")
         fields = {"eventId", "startAt", "eventRevision", "occurrenceRevision", "target"}
-        if (not isinstance(payload, dict) or set(payload) != fields
+        if (not isinstance(payload, Mapping) or set(payload) != fields
                 or any(type(payload[key]) is not int or payload[key] < 1
                        for key in ("startAt", "eventRevision", "occurrenceRevision"))
                 or (payload["target"] != "chat" and not canonical_member(payload["target"]))):

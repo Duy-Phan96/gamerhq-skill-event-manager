@@ -107,3 +107,79 @@ def test_paired_official_actor_authority_and_tenant_isolation(tmp_path):
             finally:
                 await runtime.close()
     asyncio.run(scenario())
+
+
+def test_paired_moderator_immutable_request_and_tenant_scope(tmp_path):
+    """Actual Host registration, authority, immutable router and private wheel."""
+    async def scenario():
+        def guild_for(ident, owner):
+            guild = SimpleNamespace(id=ident, owner_id=owner)
+            members = {uid: SimpleNamespace(id=uid, guild=guild, bot=False,
+                guild_permissions=discord.Permissions.none(), roles=[])
+                for uid in (10, 30, 40, 99)}
+            guild.fetch_member = AsyncMock(side_effect=members.__getitem__)
+            guild.get_member = members.get
+            return guild, members
+
+        first, members = guild_for(1, 10)
+        second, _ = guild_for(2, 99)
+        guilds = {1: first, 2: second}
+        role = SimpleNamespace(id=90)
+        signature = {"role_id": 90, "permissions": discord.Permissions(manage_messages=True).value}
+        members[30].roles.append(role)
+        bot = SimpleNamespace(guilds=list(guilds.values()), get_guild=guilds.get)
+        primary = tmp_path / "primary.sqlite"
+        with patch.object(db, "DB_PATH", primary), \
+                patch.object(roles, "inspect_role", new=AsyncMock(return_value=(role, signature))):
+            db.init_db()
+            store = tenants.GuildTenantStore(primary_guild=1, primary_database=primary,
+                tenant_directory=tmp_path / "tenants", additional_guilds=(2,))
+            assert store.provision(2)
+            runtime = GamerHQSkillRuntime(bot)
+            try:
+                loaded = load_external_skill_packages(runtime, ("event-manager",))
+                assert loaded.loaded == ("event-manager",) and not loaded.unavailable
+                await runtime.register_all()
+
+                async def call(gid, actor, op, payload):
+                    return await runtime.call_management(guild_id=gid, skill_id="event-manager",
+                        contract_id=f"event-manager.{op}.v1", payload=payload, actor_id=actor)
+
+                with store.scope(1):
+                    await runtime.install_skill(guild_id=1, skill_id="event-manager")
+                    db.set_setting(roles.key(first, roles.MOD), json.dumps(signature))
+                    draft = {**(await call(1, 10, "describe", {}))["defaultDraft"],
+                             "name": "Moderator pair", "visibility": "public",
+                             "chatEnabled": False, "voiceEnabled": False,
+                             "requestId": "moderator-pair"}
+                    event = (await call(1, 10, "create", draft))["event"]
+                    await call(1, 10, "create", {**draft, "visibility": "private",
+                        "name": "Private", "requestId": "private-pair"})
+                    await call(1, 10, "create", {**draft, "official": True,
+                        "name": "Official", "requestId": "official-excluded"})
+                    with pytest.raises(SkillManagementError):
+                        await call(1, 40, "lobby-list", {})
+                    row, = (await call(1, 30, "lobby-list", {}))["lobbies"]
+                    assert row["eventId"] == event["id"]
+                    request = {key: row[key] for key in ("eventId", "startAt",
+                        "eventRevision", "occurrenceRevision")} | {"reason": "Synthetic test"}
+                    proof = await call(1, 30, "lobby-close-preview", request)
+                    assert proof["actorId"] == "30"
+                    members[30].roles.clear()
+                    with pytest.raises(SkillManagementError):
+                        await call(1, 30, "lobby-close-confirm", {"preview": proof, "confirmed": True})
+                    members[30].roles.append(role)
+                    assert (await call(1, 30, "lobby-list", {}))["lobbies"][0]["eventId"] == event["id"]
+                    result = await call(1, 30, "lobby-close-confirm", {"preview": proof, "confirmed": True})
+                    assert result["state"] == "cancelled"
+                    assert not (await call(1, 30, "lobby-list", {}))["lobbies"]
+                    with pytest.raises(SkillManagementError):
+                        await call(1, 30, "lobby-close-confirm", {"preview": proof, "confirmed": True})
+                with store.scope(2):
+                    await runtime.install_skill(guild_id=2, skill_id="event-manager")
+                    assert not (await call(2, 99, "lobby-list", {}))["lobbies"]
+                    with pytest.raises(SkillManagementError):
+                        await call(2, 99, "lobby-close-preview", request)
+            finally:
+                await runtime.close()
+    asyncio.run(scenario())

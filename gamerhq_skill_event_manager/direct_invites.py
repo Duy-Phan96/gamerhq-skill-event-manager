@@ -1,4 +1,5 @@
 """Newly issued named invitations grant chat access, never membership or RSVP."""
+from collections.abc import Mapping
 import uuid
 
 from skill_runtime import ManagementConflictError
@@ -74,7 +75,7 @@ class DirectInviteService:
         expected = {"eventId", "memberId", "generation"}
         if op == "invite-notification-result":
             expected |= {"attemptId", "delivered"}
-        if not isinstance(payload, dict) or set(payload) != expected:
+        if not isinstance(payload, Mapping) or set(payload) != expected:
             raise ValueError("Invalid invitation notification request.")
         member, gen = payload["memberId"], payload["generation"]
         if not canonical_member(member) or type(gen) is not int or gen < 1:

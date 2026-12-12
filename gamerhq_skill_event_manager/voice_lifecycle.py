@@ -1,4 +1,5 @@
 """On-demand occurrence voice via the existing public managed resource port."""
+from collections.abc import Mapping
 from skill_runtime import ManagementConflictError
 
 from .direct_invites import canonical_member
@@ -37,7 +38,7 @@ async def handle_voice_join(ctx, service, payload):
     actor, guild = getattr(ctx, "actor_id", None), getattr(ctx, "guild_id", None)
     if type(actor) is not int or not 0 < actor < 2**64 or type(guild) is not int or not 0 < guild < 2**64:
         raise PermissionError("A signed-in event participant is required.")
-    if (not isinstance(payload, dict) or set(payload) != {"eventId", "startAt", "eventRevision", "occurrenceRevision"}
+    if (not isinstance(payload, Mapping) or set(payload) != {"eventId", "startAt", "eventRevision", "occurrenceRevision"}
             or any(type(payload[k]) is not int or not 0 < payload[k] < 2**63
                    for k in ("startAt", "eventRevision", "occurrenceRevision"))):
         raise ValueError("Reopen the event voice controls.")
