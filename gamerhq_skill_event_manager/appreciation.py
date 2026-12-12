@@ -4,6 +4,7 @@ Not exposed by the Skill. Trusted Host integration and reviewed eligibility /
 activation policy are required before calling this module in production.
 All keys use the existing tenant-scoped Event Manager atomic store.
 """
+from collections.abc import Mapping
 from hashlib import sha256
 import re
 
@@ -119,7 +120,19 @@ class AppreciationLedger:
         """Internal projection; future member route must bind actor identity."""
         if not canonical_member(member):
             raise ValueError("Invalid member.")
-        return dict(await self.storage.get(STATS + member) or EMPTY_STATS)
+        raw = await self.storage.get(STATS + member)
+        if raw is None:
+            return dict(EMPTY_STATS)
+        if not isinstance(raw, Mapping):
+            raise ValueError("Invalid appreciation statistics.")
+        # Project only the four reviewed counters. Never return storage
+        # records verbatim or leak future relationship/receipt metadata.
+        result = {key: raw.get(key) for key in EMPTY_STATS}
+        if (any(type(value) is not int or not 0 <= value < 2**63 for value in result.values())
+                or result["distinctRecipients"] > result["given"]
+                or result["distinctGivers"] > result["received"]):
+            raise ValueError("Invalid appreciation statistics.")
+        return result
 
     async def pending(self, *, after="", limit=10):
         if type(limit) is not int or not 1 <= limit <= 25:
@@ -164,3 +177,23 @@ class AppreciationLedger:
                 writes={key: after, pending_key: None}):
             raise ManagementConflictError("Appreciation delivery changed. Retry acknowledgement.")
         return True
+
+
+async def private_appreciation_stats(ctx, payload, *, verified_human_id):
+    """Unregistered internal member projection; not a public management API.
+
+    The Host must verify current non-bot membership and bind the tenant and
+    actor. Event Manager has no member-read capability; this explicit internal
+    assertion must never be accepted from a browser or member payload.
+    """
+    actor = getattr(ctx, "actor_id", None)
+    guild = getattr(ctx, "guild_id", None)
+    if (type(actor) is not int or not 0 < actor < 2**64
+            or type(verified_human_id) is not int or verified_human_id != actor
+            or type(guild) is not int or not 0 < guild < 2**64):
+        raise PermissionError("Trusted current human actor and tenant required.")
+    if not isinstance(payload, Mapping) or payload:
+        raise ValueError("Only your own appreciation statistics are available.")
+    from .service import EventService
+    ledger = AppreciationLedger(EventService(ctx.storage), guild=guild)
+    return await ledger.stats(str(actor))
