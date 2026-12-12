@@ -14,6 +14,8 @@ from skill_runtime import ManagementConflictError
 from .domain import EventConfig, integer, member_ids
 from .application_policy import DIRECT_JOIN, requires_application, terms
 from .completion import lifecycle_evidence
+from .direct_invites import chat_grants, revise_grants, prune_grants
+from .voice_lifecycle import voice_members, valid_voice, initial_grace, join_candidate
 
 ID = re.compile(r"^[a-zA-Z0-9-]{1,64}$")
 SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
@@ -178,7 +180,7 @@ class EventService:
     def supplied_order(value):
         return [part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value
 
-    async def create(self, payload, *, event_id=None, legacy_retry_payload=None, official=False):
+    async def create(self, payload, *, event_id=None, legacy_retry_payload=None, official=False, direct_invites=False):
         # Internal domain seam only. Public management calls never supply this
         # keyword; the future authorized Host/Skill contract must own that gate.
         if type(official) is not bool:
@@ -213,6 +215,7 @@ class EventService:
                 event["applicationInviteGenerations"] = dict.fromkeys(event["invited"], 1)
         order = ([event["ownerId"]] if event.get("ownerId") else []) + list(self.supplied_order(payload.get("members", [])))
         event["enrollmentOrder"] = self.enrollment_order(event, event["members"], order)
+        revise_grants({}, event, issue=direct_invites)
         if existing or not await self.storage.compare_and_set(self.key(event_id), None, event):
             existing = existing or await self.get(event_id)
             if (supplied_id is not None
@@ -234,7 +237,7 @@ class EventService:
             raise ManagementConflictError("Event already exists.")
         return self.present(event)
 
-    async def update(self, payload, *, accepting_invitee=None, application_acceptance=None, expected_event=None):
+    async def update(self, payload, *, accepting_invitee=None, application_acceptance=None, expected_event=None, direct_invites=False):
         before = await self.refresh_invitations(await self.get(payload["eventId"]))
         if expected_event is not None and before != expected_event:
             raise ManagementConflictError("Event changed. Reopen applications.")
@@ -303,6 +306,7 @@ class EventService:
             self.supplied_order(payload.get("members", after["members"])))
         if removed or before.get("revokedAccess"):
             after["revokedAccess"] = sorted((set(before.get("revokedAccess", ())) | removed) - set(after["members"]))
+        revise_grants(before, after, issue=direct_invites)
         if added or removed or changed_schedule:
             for row in await self.occurrences(before["id"]):
                 dormant = row["status"] == "cancelled" and row.get("cancellationReason") == "schedule_changed"
@@ -395,6 +399,7 @@ class EventService:
                 after.update(deletionReason="manual_delete_legacy" if imported else "manual_delete")
             after.update(invited=[], invitationExpiresAt={})
             after.pop("applicationInviteGenerations", None)
+            prune_grants(after)
             roster_key = "roster.v2:" + event_id
             checks[roster_key] = await self.storage.get(roster_key)
             for row in await self.occurrences(event_id):
@@ -425,6 +430,7 @@ class EventService:
         after = {**before, "deletionReason": "manual_delete", "invited": [],
                  "invitationExpiresAt": {}, "revision": revision + 1}
         after.pop("applicationInviteGenerations", None)
+        prune_grants(after)
         if not await self.storage.transact(
                 checks={self.key(event_id): before, "effect.v1:" + event_id: None},
                 writes={self.key(event_id): after, **self.change_record(before)}):
@@ -459,12 +465,47 @@ class EventService:
         after = {**event, "status": "deleted", "deletionReason": "retention_expired",
                  "revision": event["revision"] + 1, "invited": [], "invitationExpiresAt": {}}
         after.pop("applicationInviteGenerations", None)
+        prune_grants(after)
         checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
         checks.update({"occurrence.v2:" + row["id"]: row for row in rows})
         if not await self.storage.transact(checks=checks,
                 writes={self.key(event_id): after, **self.change_record(event)}):
             raise ManagementConflictError("Event changed before scheduled cleanup; retry.")
         return after
+
+    async def join_voice(self, event_id, resources, *, actor, start_at, event_revision, occurrence_revision):
+        """Use the existing per-event effect claim, not a second resource registry."""
+        event = await self.get(event_id)
+        now = self.clock()
+        row = join_candidate(event, self.current_session(event, await self.occurrences(event_id), now),
+                             actor, start_at, event_revision, occurrence_revision)
+        event_key, row_key = self.key(event_id), "occurrence.v2:" + row["id"]
+        lock_key = "effect.v1:" + event_id
+        token = {"token": str(uuid.uuid4()), "startedAt": now}
+        if not await self.storage.transact(checks={event_key: event, row_key: row, lock_key: None},
+                                           writes={lock_key: token}):
+            raise ManagementConflictError("Event synchronization is in progress; retry.")
+        try:
+            now = self.clock()
+            # Recheck elapsed time after acquiring the claim. Ordinary writes,
+            # scheduler transitions and resource reconciliation share this lock.
+            join_candidate(event, self.current_session(event, await self.occurrences(event_id), now),
+                           actor, start_at, event_revision, occurrence_revision)
+            key = "voice:" + row["id"]
+            voice = await resources.ensure_voice(key=key, name=event["config"]["name"],
+                                                 member_ids=voice_members(event, row))
+            if not valid_voice(voice, key):
+                raise ValueError("Host could not verify the event voice resource.")
+            after = {**row, "voice": dict(voice), "voiceJoinGraceUntil": initial_grace(self.clock())}
+            if not await self.storage.transact(checks={event_key: event, row_key: row, lock_key: token},
+                                               writes={row_key: after}):
+                raise ManagementConflictError("Event changed during voice synchronization.")
+            if self.current_session(event, [row], self.clock()) is None:
+                raise ValueError("This event session has ended.")
+            return {"eventId": event_id, "startAt": row["startAt"], "channelId": voice["channelId"],
+                    "resourceKey": key, "joinGraceUntil": after["voiceJoinGraceUntil"]}
+        finally:
+            await self.storage.transact(checks={lock_key: token}, writes={lock_key: None})
 
     async def reconcile(self, event_id, resources):
         await self.materialize(event_id)
@@ -477,10 +518,32 @@ class EventService:
             config = EventConfig.parse(event["config"])
             occurrences = await self.occurrences(event_id)
             for row in occurrences:
-                if row.get("voice") and (row["status"] in ("completed", "cancelled") or event["status"] == "deleted" or not config.voiceEnabled):
-                    if await resources.retire_voice(key="voice:" + row["id"]):
-                        await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + row["id"]: row},
-                            writes={"occurrence.v2:" + row["id"]: {**row, "voice": None}})
+                if not row.get("voice"):
+                    continue
+                key = "voice:" + row["id"]
+                terminal = (row["status"] in ("completed", "cancelled") or event["status"] == "deleted"
+                            or not config.voiceEnabled)
+                # Existing Host retire port must return False for occupied,
+                # unknown or legacy-owned resources. The companion Host adds
+                # continuous empty-observation/rejoin protection.
+                grace = row.get("voiceJoinGraceUntil", 0)
+                if terminal or self.clock() >= grace:
+                    if await resources.retire_voice(key=key):
+                        after = {**row, "voice": None}
+                        after.pop("voiceJoinGraceUntil", None)
+                        row_key = "occurrence.v2:" + row["id"]
+                        if not await self.storage.transact(checks={lock_key: token, row_key: row},
+                                                           writes={row_key: after}):
+                            raise ManagementConflictError("Voice changed during cleanup.")
+                        continue
+                # Existing occupied rooms retain their identity. Reconcile
+                # current ACLs using the same port; the Host companion must
+                # fail closed for a lost existing channel during this refresh.
+                if not terminal and row["status"] in ("scheduled", "active"):
+                    voice = await resources.ensure_voice(key=key, name=config.name,
+                                                         member_ids=voice_members(event, row))
+                    if not valid_voice(voice, key) or voice["channelId"] != row["voice"].get("channelId"):
+                        raise ValueError("Existing event voice identity changed; Host review required.")
             if event["status"] == "deleted" and event.get("deletionReason") in ("empty_event", "retention_expired", "manual_delete"):
                 if event.get("areaRetired"):
                     return event
@@ -502,6 +565,8 @@ class EventService:
             allowed = set(event["members"]) | ({event["ownerId"]} if event.get("ownerId") else set())
             if current:
                 allowed.update(set(current["participants"]) - set(event.get("revokedAccess", ())))
+            grants = chat_grants(event, now) if current else {}
+            allowed.update(grants)
             preview = self.present(event, occurrences=occurrences)
             text = f"**{config.name}**\n"
             if config.game:
@@ -519,18 +584,11 @@ class EventService:
                 area = await resources.ensure_area(key=event["resourceKey"], name=config.name,
                     visibility=config.visibility, member_ids=tuple(sorted(int(value) for value in allowed)),
                     chat_enabled=config.chatEnabled and event["status"] != "deleted", overview=text[:4000])
-            voice_lead = config.voiceLeadMinutes if config.voiceOpenLeadMinutes is None else config.voiceOpenLeadMinutes
-            if current and event["status"] == "active" and config.voiceEnabled and now >= current["startAt"] - voice_lead * 60:
-                voice_members = set(current["participants"]) - set(event.get("revokedAccess", ()))
-                if event.get("ownerId"):
-                    voice_members.add(event["ownerId"])
-                voice = await resources.ensure_voice(key="voice:" + current["id"], name=config.name,
-                    member_ids=tuple(sorted(int(value) for value in voice_members)))
-                await self.storage.transact(checks={lock_key: token, "occurrence.v2:" + current["id"]: current},
-                    writes={"occurrence.v2:" + current["id"]: {**current, "voice": dict(voice)}})
             if area is None:
                 return event
             after = {**event, "chat": dict(area)}
+            if "directInviteGenerations" in event or "directInviteSynced" in event:
+                after["directInviteSynced"] = grants if area.get("resourceKey") == event["resourceKey"] else {}
             if not await self.storage.transact(checks={self.key(event_id): event, lock_key: token}, writes={self.key(event_id): after}):
                 raise ManagementConflictError("Event changed during synchronization.")
             return after
@@ -755,6 +813,7 @@ class EventService:
         if "applicationInviteGenerations" in event:
             after["applicationInviteGenerations"] = {
                 user: generation for user, generation in event["applicationInviteGenerations"].items() if user in pending}
+        prune_grants(after)
         writes = {key: after}
         if pending != event["invited"]:
             after["revision"] += 1
@@ -794,7 +853,8 @@ class EventService:
             "members": event["members"] + ([actor] if accept else []),
             "invited": [user for user in self.pending_invitee_ids(event) if user != actor]},
             accepting_invitee=actor if accept else None)
-        return {"state": "accepted" if accept else "declined", "synchronizationPending": accept}
+        return {"state": "accepted" if accept else "declined",
+                "synchronizationPending": accept or actor in event.get("directInviteGenerations", {})}
 
     async def leave_event(self, event, actor, *, revision=None, start_at=None):
         event_id = event["id"]
@@ -843,6 +903,7 @@ class EventService:
         if not remaining:
             after.update(status="deleted", deletionReason="empty_event", invited=[], invitationExpiresAt={})
             after.pop("applicationInviteGenerations", None)
+        prune_grants(after)
         checks = {self.key(event_id): event, "effect.v1:" + event_id: None, roster_key: roster}
         writes = {self.key(event_id): after, roster_key: {"revision": str(uuid.uuid4())}, **self.change_record(event)}
         for row in rows:
@@ -913,7 +974,8 @@ class EventService:
                                restore_actor=actor if action == "join" else None)
         return "You joined the next session." if action == "join" else "You left the next session."
 
-    async def transition(self, event_id, start_at, status, *, revision, attendance=None, event_revision=None):
+    async def transition(self, event_id, start_at, status, *, revision, attendance=None, event_revision=None,
+                         moderation_audit=None):
         event = await self.get(event_id)
         if event_revision is not None and event_revision != event["revision"]:
             raise ManagementConflictError("Event changed before the occurrence transition.")
@@ -935,7 +997,23 @@ class EventService:
             after["attendance"] = member_ids(attendance)
             if not set(after["attendance"]).issubset(before["participants"]):
                 raise ValueError("Attendance must belong to this occurrence's participants.")
-        if not await self.storage.transact(checks={self.key(event_id): event, "effect.v1:" + event_id: None, key: before}, writes={key: after}):
+        checks = {self.key(event_id): event, "effect.v1:" + event_id: None, key: before}
+        writes = {key: after}
+        if moderation_audit is not None:
+            # Internal continuation of the trusted moderator contract, never a
+            # caller-supplied field on the existing transition API.
+            if (status != "cancelled" or type(event_revision) is not int
+                    or event["status"] != "active" or event["config"]["visibility"] != "public"
+                    or event.get("official") is True
+                    or before["startAt"] + before.get("configSnapshot", event["config"])["durationMinutes"] * 60 <= self.clock()):
+                raise ValueError("Lobby is unavailable for moderation.")
+            audit_key = f"moderation.v1:{before['id']}:{revision}"
+            checks[audit_key] = None
+            writes[audit_key] = {"eventId": event_id, "startAt": before["startAt"],
+                                 "eventRevision": event_revision, "occurrenceRevision": revision,
+                                 "actorId": moderation_audit["actorId"], "reason": moderation_audit["reason"],
+                                 "action": "cancelled", "at": self.clock()}
+        if not await self.storage.transact(checks=checks, writes=writes):
             raise ManagementConflictError("Occurrence changed; reload.")
         return after
 

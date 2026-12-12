@@ -16,9 +16,9 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: 7092c83de54967293eceab1493053b84201dad13
+      HOST_COMMIT: f90e9542f3a3da74f6467a06abc5af64c0afc617
       HOST_BASE: cb47da077e8cac7fec8b6a1ea973a9ba3565f2ce
-      PROGRESSION_COMMIT: 1234680fa11bfda4afe151ebfdd7c24d1a25f160
+      PROGRESSION_COMMIT: fa5b21ecb904fe0da0b5361720d34547d99de8f8
       EVENT_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -33,20 +33,20 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EVENT_SOURCE_HEAD"
-          git diff --check 9d3657da26d18ebebab226941c6c28c72221d156 HEAD
+          git diff --check 1523b2d4e7702943bb5d630afc69766ef70fca55 HEAD
           git clone --no-checkout https://github.com/Duy-Phan96/GamerHQ.git public-host
           git -C public-host checkout --detach "$HOST_COMMIT"
           test "$(git -C public-host rev-parse HEAD)" = "$HOST_COMMIT"
           git -C public-host diff --check "$HOST_BASE" "$HOST_COMMIT"
-          git clone --no-checkout https://github.com/Duy-Phan96/gamerhq-skill-xp-progression.git progression-source
-          git -C progression-source checkout --detach "$PROGRESSION_COMMIT"
-          test "$(git -C progression-source rev-parse HEAD)" = "$PROGRESSION_COMMIT"
           python -m pip install -r public-host/requirements.lock -r public-host/requirements-dev.txt
           mkdir -p "$RUNNER_TEMP/phase5-wheels"
           sdk_requirement=$(grep '^gamerhq-skill-sdk @ https://github.com/Duy-Phan96/GamerHQ/releases/download/' requirements-ci.txt)
           python -m pip download --no-deps --dest "$RUNNER_TEMP/phase5-wheels" "$sdk_requirement"
           printf '%s  %s\n' 5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57 "$RUNNER_TEMP/phase5-wheels/gamerhq_skill_sdk-0.3.3-py3-none-any.whl" | sha256sum --check --strict
-          python -m pip wheel --no-deps --no-build-isolation . ./progression-source --wheel-dir "$RUNNER_TEMP/phase5-wheels"
+          xp_requirement=$(grep '^gamerhq-skill-xp-progression @ https://github.com/Duy-Phan96/gamerhq-skill-xp-progression/releases/download/' public-host/requirements-skills.lock)
+          python -m pip download --no-deps --dest "$RUNNER_TEMP/phase5-wheels" "$xp_requirement"
+          printf '%s  %s\n' e07c16b28aa975d3032166c8e51088d1bbf876607e7fab2bfda9af64659aca9d "$RUNNER_TEMP/phase5-wheels/gamerhq_skill_xp_progression-0.3.0-py3-none-any.whl" | sha256sum --check --strict
+          python -m pip wheel --no-deps --no-build-isolation . --wheel-dir "$RUNNER_TEMP/phase5-wheels"
           sha256sum "$RUNNER_TEMP"/phase5-wheels/*.whl
           python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/phase5-wheels/*.whl
           python -m pip check
@@ -64,7 +64,7 @@ jobs:
           for package in (skill_runtime, gamerhq_skill_event_manager, gamerhq_skill_xp_progression):
               assert not pathlib.Path(package.__file__).resolve().is_relative_to(root.parent), package.__file__
           assert version("gamerhq-skill-sdk") == "0.3.3"
-          assert version("gamerhq-skill-event-manager") == "0.1.8"
+          assert version("gamerhq-skill-event-manager") == "0.1.9"
           assert version("gamerhq-skill-xp-progression") == "0.3.0"
           sys.path.insert(0,str(root))
           raise SystemExit(pytest.main(["-q","tests/test_phase5_native_completion_pair.py",
@@ -72,7 +72,9 @@ jobs:
               "tests/test_progression_admin.py","tests/test_progression_voice_windows.py",
               "tests/test_event_skill_discord.py","tests/test_official_event_ui.py",
               "tests/test_official_pair_candidate.py","tests/test_management_actor_authority.py",
-              "tests/test_rc22_progression_role_pair.py","tests/test_progression_extraction_readiness.py"]))
+              "tests/test_rc22_progression_role_pair.py","tests/test_progression_extraction_readiness.py",
+              "tests/test_event_applications_host.py", "tests/test_event_invitation_continuation.py","tests/test_profile_privacy.py","tests/test_event_reminders.py",
+              "tests/test_lobby_moderation_host.py","tests/test_event_voice_observations.py","tests/test_skill_managed_resources.py"]))
           PY
       - name: Record exact offline pair evidence
         if: success()
@@ -83,7 +85,7 @@ jobs:
           wheels = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.glob("*.whl")}
           assert len(wheels) == 3
           assert set(wheels) == {"gamerhq_skill_sdk-0.3.3-py3-none-any.whl",
-              "gamerhq_skill_event_manager-0.1.8-py3-none-any.whl",
+              "gamerhq_skill_event_manager-0.1.9-py3-none-any.whl",
               "gamerhq_skill_xp_progression-0.3.0-py3-none-any.whl"}
           record = dict(hostCommit=os.environ["HOST_COMMIT"], eventCommit=os.environ["EVENT_SOURCE_HEAD"],
               progressionCommit=os.environ["PROGRESSION_COMMIT"], wheels=wheels, offlinePair="PASS",

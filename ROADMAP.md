@@ -60,3 +60,8 @@ remain pending. No new user commands or deployment.
 ## Phase 5 — confirmed event completion evidence
 
 Unreleased isolated 0.1.8 candidate based on published 0.1.7, coordinated by Host #458. See [completion contract handoff](COMPLETION_EVIDENCE_HANDOFF.md). No XP writes, no automatic award from lifecycle or registration, no new SDK capability. Host confirmation UI and durable delivery binding, owner policy review and exact paired acceptance remain required.
+
+
+## Event Experience Patch (Host #503 / Skill #24)
+
+Owner authorized isolated cross-repository successor preparation only. Phase5 0.1.8 first; exact qualified source 394c0c38e24f3621b37084c0041e18b16dac7d2d, no shared branch or release changes. Candidate 0.1.9: redacted public nonofficial lobby moderation contracts prepared; direct invite chat entitlement, notification claims, on-demand voice and actual Host integration pending. See [handoff](EVENT_EXPERIENCE_HANDOFF.md). No release, live ACL migration or deployment approval. Preserve earlier evidence and all existing APIs.

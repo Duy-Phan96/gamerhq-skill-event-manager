@@ -17,8 +17,8 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: 6725c2e17a61ad2fc9be82a3e6198dde412dc4ae
-      HOST_BASE: 77d66779ff54a3682a041eb6655b0d9c2f965bd7
+      HOST_COMMIT: f90e9542f3a3da74f6467a06abc5af64c0afc617
+      HOST_BASE: cb47da077e8cac7fec8b6a1ea973a9ba3565f2ce
       SDK_SOURCE_COMMIT: 77184ebb255b02c72617ad3c282e9f0c17b3108b
       SDK_WHEEL_SHA256: 5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57
       SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -73,7 +73,7 @@ jobs:
               assert not source.is_relative_to(root.parent), source
               print(package.__name__, source)
           assert version("gamerhq-skill-sdk") == "0.3.3"
-          assert version("gamerhq-skill-event-manager") == "0.1.8"
+          assert version("gamerhq-skill-event-manager") == "0.1.9"
           assert "management_authority" in SkillContext.__dataclass_fields__
           sys.path.insert(0, str(root))
           raise SystemExit(pytest.main([
@@ -81,7 +81,7 @@ jobs:
               "tests/test_management_actor_authority.py", "tests/test_official_event_ui.py",
               "tests/test_event_manager_candidate.py", "tests/test_event_skill_end_to_end.py",
               "tests/test_event_skill_discord.py", "tests/test_public_event_cards.py",
-              "tests/test_tickets.py", "tests/test_event_applications_host.py",
+              "tests/test_tickets.py", "tests/test_event_applications_host.py", "tests/test_event_invitation_continuation.py",
               "tests/test_managed_rules.py", "tests/test_server_operations.py",
           ]))
           PY
