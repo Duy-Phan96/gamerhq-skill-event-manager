@@ -16,7 +16,7 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: bae5bff849fb1781b1017e1e9b680a9a10c6e7de
+      HOST_COMMIT: f90e9542f3a3da74f6467a06abc5af64c0afc617
       HOST_BASE: cb47da077e8cac7fec8b6a1ea973a9ba3565f2ce
       PROGRESSION_COMMIT: fa5b21ecb904fe0da0b5361720d34547d99de8f8
       EVENT_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -73,7 +73,7 @@ jobs:
               "tests/test_event_skill_discord.py","tests/test_official_event_ui.py",
               "tests/test_official_pair_candidate.py","tests/test_management_actor_authority.py",
               "tests/test_rc22_progression_role_pair.py","tests/test_progression_extraction_readiness.py",
-              "tests/test_event_applications_host.py","tests/test_profile_privacy.py","tests/test_event_reminders.py",
+              "tests/test_event_applications_host.py", "tests/test_event_invitation_continuation.py","tests/test_profile_privacy.py","tests/test_event_reminders.py",
               "tests/test_lobby_moderation_host.py","tests/test_event_voice_observations.py","tests/test_skill_managed_resources.py"]))
           PY
       - name: Record exact offline pair evidence

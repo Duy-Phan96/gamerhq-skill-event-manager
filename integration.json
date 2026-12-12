@@ -354,14 +354,24 @@
     "released": false
   },
   "update2Qualification": {
-    "status": "OFFLINE_COMBINED_PAIR_PENDING",
-    "hostCommit": "bae5bff849fb1781b1017e1e9b680a9a10c6e7de",
-    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/516",
+    "status": "RC26_EXACT_OFFLINE_PAIR_PENDING",
+    "hostCommit": "f90e9542f3a3da74f6467a06abc5af64c0afc617",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/517",
     "reviewedEventSource": "c204e2806cb35299cd60e0d527577d806e2913c3",
     "progressionRelease": "0.3.0",
     "progressionWheelSha256": "e07c16b28aa975d3032166c8e51088d1bbf876607e7fab2bfda9af64659aca9d",
     "sdkVersion": "0.3.3",
     "productionApproved": false,
-    "liveAcceptanceComplete": false
+    "liveAcceptanceComplete": false,
+    "previousOfflinePair": {
+      "hostCommit": "bae5bff849fb1781b1017e1e9b680a9a10c6e7de",
+      "skillCommit": "9c69e8145cbeee73ad27e8b9f07b6e06afc3e7ac",
+      "passedRuns": [
+        48954543680,
+        48954543639,
+        48954543592
+      ],
+      "hostFullMatrixFailed": "invitation response mismatch; corrected on successor"
+    }
   }
 }
