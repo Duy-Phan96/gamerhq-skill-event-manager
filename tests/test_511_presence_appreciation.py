@@ -1,5 +1,7 @@
 """Offline tests for #511 internal, not activated domain primitives."""
+import asyncio
 from copy import deepcopy
+from functools import wraps
 
 import pytest
 from skill_runtime import ManagementConflictError
@@ -7,6 +9,13 @@ from skill_runtime import ManagementConflictError
 from gamerhq_skill_event_manager.appreciation import AppreciationLedger
 from gamerhq_skill_event_manager.presence import PresenceLedger
 from gamerhq_skill_event_manager.service import EventService
+
+
+def offline(test):
+    @wraps(test)
+    def run(*args, **kwargs):
+        return asyncio.run(test(*args, **kwargs))
+    return run
 
 
 class Store:
@@ -69,7 +78,7 @@ def thanks(start=START, giver="11", recipient="22", **changes):
             "verified_humans": {"11", "22", "33"}, **changes}
 
 
-@pytest.mark.asyncio
+@offline
 async def test_union_gaps_replay_restart_generation_and_host_transfer():
     store, service, presence, _ = fixture()
     first = observation()
@@ -96,7 +105,7 @@ async def test_union_gaps_replay_restart_generation_and_host_transfer():
     assert (await presence.read(event_id="test", start_at=START+86400, member="11", epoch=EPOCH))["seconds"] == 0
 
 
-@pytest.mark.asyncio
+@offline
 @pytest.mark.parametrize("changes", [
     {"epoch": START+1}, {"epoch": 0}, {"observed_from": START-1},
     {"observed_until": START+61}, {"observed_from": START+7199, "observed_until": START+7200},
@@ -110,7 +119,7 @@ async def test_invalid_observations_do_not_write(changes):
     assert store.data == before
 
 
-@pytest.mark.asyncio
+@offline
 async def test_presence_conflict_and_revoked_access_fail_closed():
     store, _, presence, _ = fixture()
     store.reject = True
@@ -122,7 +131,7 @@ async def test_presence_conflict_and_revoked_access_fail_closed():
         await presence.record(**observation())
 
 
-@pytest.mark.asyncio
+@offline
 async def test_thanks_threshold_atomic_retry_duplicates_mutual_and_distinct_statistics():
     store, service, presence, ledger = fixture()
     await qualify(presence, members=("22", "33"))
@@ -167,7 +176,7 @@ async def test_thanks_threshold_atomic_retry_duplicates_mutual_and_distinct_stat
     assert (await second_ledger.stats("11"))["distinctRecipients"] == 2
 
 
-@pytest.mark.asyncio
+@offline
 async def test_invalid_recipient_cancellation_and_tenant_isolation():
     store, _, presence, ledger = fixture()
     await qualify(presence)
