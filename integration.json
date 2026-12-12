@@ -396,6 +396,20 @@
       "Rollback and privacy review"
     ],
     "productionApproved": false,
-    "liveAcceptanceComplete": false
+    "liveAcceptanceComplete": false,
+    "legacyCutoverReview": {
+      "status": "INTERNAL_READ_ONLY_REVIEW_NOT_ACTIVATION_GATE",
+      "base": "8bee153ef416f4515665067cb749a9a0959927da",
+      "hostDurationPlanner": "b291d5289ce72200fe41f42f6727a3a9fee5bd65",
+      "requires": [
+        "Trusted tenant snapshot and quiescence",
+        "Complete retained history",
+        "Exclusive old/new producer and consumer admission",
+        "Progression receipt reconciliation",
+        "IRM review"
+      ],
+      "newContracts": [],
+      "newCapabilities": []
+    }
   }
 }
