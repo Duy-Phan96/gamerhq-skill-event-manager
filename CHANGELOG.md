@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.10 — RC26 management transport correction candidate
+
+- Accept the SDK's read-only Mapping request and nested moderator closure proof in lobby moderation, direct invitation notification, voice join and reminder reservation. Preserve exact request fields, actor/tenant authority, revision checks and atomic effect guards.
+- Exercise the actual SDK registry/router and registered handlers for all affected operations, plus an installed-wheel Host runtime moderator acceptance fixture with synthetic isolated tenants.
+- No new capability, storage migration, SDK version, or authorization expansion. Publication and Staging/Production activation remain separately gated (Host #503).
+
+## 0.1.9 — Event Experience Patch
+
+- Add public nonofficial lobby moderation, direct invitation chat entitlement and notification receipts, on-demand occurrence voice and reminder reservations. Released independently; RC26 live acceptance exposed the immutable management request incompatibility corrected above.
+
 ## 0.1.8 — Unreleased Phase 5 completion evidence candidate
 
 - Capture native lifecycle host/classification/timestamps, explicit host attestation and durable pending receipt/acknowledgement. No automatic XP or registration-based awards, no new capability or scheduler. Host connection and owner acceptance remain pending.
