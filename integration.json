@@ -373,5 +373,29 @@
       ],
       "hostFullMatrixFailed": "invitation response mismatch; corrected on successor"
     }
+  },
+  "memberExperience511": {
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/511",
+    "skillIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/28",
+    "previousFoundationPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/29",
+    "previousStatsPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/30",
+    "releasedBase": "994b2037b551789986488d9f660e39c63b7e50f9",
+    "transferredSource": "549e3c4983331cbf3c18218838c1d0f6632dcc4c",
+    "rc26RegressionHost": "f90e9542f3a3da74f6467a06abc5af64c0afc617",
+    "unintegratedHostCompanion": "159b4f2afa87eedf1665e9589f1c0abfb0ccacf3",
+    "unintegratedProgressionCompanion": "0ab49e4a250b812bcd2f812de7af1b6bb75bb622",
+    "sdkVersion": "0.3.3",
+    "runtimeApi": "1",
+    "newCapabilities": [],
+    "status": "DEVELOPMENT_ONLY_UNREGISTERED_FOUNDATION_PORT",
+    "requiredCompanions": [
+      "Reviewed trusted registration/admission",
+      "Existing Host voice observer and cadence",
+      "Exact integrated Progression/Host pairing",
+      "Reviewed occurrence XP dedupe, policy and epoch",
+      "Rollback and privacy review"
+    ],
+    "productionApproved": false,
+    "liveAcceptanceComplete": false
   }
 }
