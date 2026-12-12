@@ -373,5 +373,17 @@
       ],
       "hostFullMatrixFailed": "invitation response mismatch; corrected on successor"
     }
+  },
+  "rc26ManagementMappingCorrection": {
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/503",
+    "baseSkillCommit": "994b2037b551789986488d9f660e39c63b7e50f9",
+    "hostCandidate": "f90e9542f3a3da74f6467a06abc5af64c0afc617",
+    "sdkVersion": "0.3.3",
+    "sdkSha256": "5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57",
+    "scope": "Accept immutable Mapping request/proof in moderation, direct invitation, voice and reminder contracts; preserve all guards and effects.",
+    "status": "DEVELOPMENT_CI_PENDING",
+    "versionNote": "0.1.9 metadata retained for offline qualification only; never republish v0.1.9. Bump compatible patch version and requalify before separately approved publication.",
+    "productionApproved": false,
+    "liveAcceptanceComplete": false
   }
 }
