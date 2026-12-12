@@ -18,3 +18,8 @@ No retention deletion implemented pending privacy/retention review. Additive key
 ## Tests
 
 Portable synthetic store CAS tests exercise gap/restart/generation/transfer, invalid observations, threshold, atomic failure, duplicates, mutual/recurrent thanks, statistics, pending/capped ack, distinct tenants. Actual installed Skill/Host successor pairing and concurrent SQLite restore checks still pending. No new dependencies.
+
+
+## R4 private projection continuation
+
+`stats` now returns only four validated integer counters (given, received, distinctRecipients, distinctGivers), rejects malformed/inconsistent persisted data, and distinguishes missing record (zero) from corrupt state. Internal `private_appreciation_stats(ctx, {}, verified_human_id=...)` binds current actor and tenant and constructs the ledger using that context's existing scoped storage. The human assertion must be supplied by a trusted Host adapter; Event Manager has no discord.members.read capability. Never accept it from a caller-selected payload. This function is not registered, and there is no public Web or Discord route. No peer identities, event IDs, receipts, new data, awards or configuration. Synthetic two-tenant and current actor tests, malformed data and read-only checks. Host renderer is separate; actual installed route, trusted membership and activation remain gated by Host #511 / IRM transport decision. Achievement thresholds still draft, no extra XP.
