@@ -107,3 +107,41 @@ async def reconcile(service, event, rows, resources, lock, token):
         after = {"voice": dict(room), "pending": False, "joinGraceUntil": initial_grace(service.clock())}
         if not await service.storage.transact(checks={lock: token, key: before}, writes={key: after}):
             raise ManagementConflictError("Event voice changed during recovery.")
+
+async def retire_departed(ctx, service, payload):
+    """Trusted Host continuation; the managed-resource port owns occupancy proof."""
+    guild = getattr(ctx, "guild_id", None)
+    if getattr(ctx, "actor_id", None) is not None or type(guild) is not int or not 0 < guild < 2**64:
+        raise PermissionError("Event voice retirement requires trusted Host departure evidence.")
+    if (not isinstance(payload, Mapping) or set(payload) != {"eventId", "channelId"}
+            or not canonical_member(payload["channelId"])):
+        raise ValueError("Invalid event voice retirement identity.")
+    resources = getattr(ctx, "resources", None)
+    if resources is None:
+        raise ValueError("Host managed voice resources are unavailable.")
+    event_id = payload["eventId"]
+    event = await service.get(event_id)
+    event_key, key = service.key(event_id), state_key(event_id)
+    lock = "effect.v1:" + event_id
+    before = await service.storage.get(key)
+    room_key = resource_key(event_id)
+    if (not before or before.get("pending") or not valid_voice(before.get("voice"), room_key)
+            or before["voice"]["channelId"] != payload["channelId"]):
+        return {"retired": False}
+    token = {"token": str(uuid.uuid4()), "startedAt": service.clock()}
+    if not await service.storage.transact(checks={event_key: event, key: before, lock: None},
+                                          writes={lock: token}):
+        raise ManagementConflictError("Event synchronization is in progress; retry.")
+    try:
+        # The Host must recheck the exact owned channel, current gateway
+        # emptiness and pending join requests under its resource lease.
+        # This operation intentionally does not materialize occurrences or
+        # reconcile chat, membership, reminders or attendance.
+        if not await resources.retire_voice(key=room_key):
+            return {"retired": False}
+        if not await service.storage.transact(checks={lock: token, key: before},
+                                              writes={key: {"voice": None, "pending": False}}):
+            raise ManagementConflictError("Event voice changed during retirement.")
+        return {"retired": True}
+    finally:
+        await service.storage.transact(checks={lock: token}, writes={lock: None})

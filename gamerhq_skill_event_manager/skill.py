@@ -29,7 +29,7 @@ OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "
     "application-preview", "application-submit", "application-get", "application-mine",
     "application-list", "application-review", "application-withdraw",
     "application-notification-claim", "application-notification-result",
-    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS + ("voice-join", "event-voice-join") + REMINDER_OPERATIONS
+    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS + ("voice-join", "event-voice-join", "event-voice-retire") + REMINDER_OPERATIONS
 APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("application-"))
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
@@ -98,7 +98,7 @@ SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write
 
 
 class EventManagerSkill:
-    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.11", runtime_api_version="1",
+    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.12", runtime_api_version="1",
         description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
         permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
@@ -131,6 +131,8 @@ class EventManagerSkill:
             return await DirectInviteService(service).handle(ctx, op, payload)
         if op == "event-voice-join":
             return await event_voice.join(ctx, service, payload)
+        if op == "event-voice-retire":
+            return await event_voice.retire_departed(ctx, service, payload)
         if op == "voice-join":
             return await handle_voice_join(ctx, service, payload)
         if op in REMINDER_OPERATIONS:
