@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.11 — Event-scoped temporary voice candidate
+
+- Add a schedule-independent event-scoped temporary voice contract while retaining the legacy occurrence contract and resource identities.
+- Enable voice in new drafts, keep saved disabled settings and reminders independent, enforce current eligible membership and owned-room reconciliation.
+- Preserve attendance/XP and event chat data; occupied and uncertain legacy resources must not be deleted or duplicated.
+- Unpublished candidate; exact paired CI, operational restore/rollback and separate release approval remain required.
+
 ## 0.1.10 — RC26 management transport correction candidate
 
 - Accept the SDK's read-only Mapping request and nested moderator closure proof in lobby moderation, direct invitation notification, voice join and reminder reservation. Preserve exact request fields, actor/tenant authority, revision checks and atomic effect guards.
