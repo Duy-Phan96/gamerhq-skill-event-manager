@@ -16,8 +16,8 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: 23a2d48e5a9b17dde13bda0855caabcf5e03cf09
-      HOST_BASE: 24cd87a970870076402d337a421e723ca6cf80b6
+      HOST_COMMIT: ae548ebcf27f0acd33b7eec52d2039d205ed53a6
+      HOST_BASE: 160c112c66f92a86803da0819d8d2bc590bb8ea4
       PROGRESSION_COMMIT: fa5b21ecb904fe0da0b5361720d34547d99de8f8
       EVENT_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
@@ -64,7 +64,7 @@ jobs:
           for package in (skill_runtime, gamerhq_skill_event_manager, gamerhq_skill_xp_progression):
               assert not pathlib.Path(package.__file__).resolve().is_relative_to(root.parent), package.__file__
           assert version("gamerhq-skill-sdk") == "0.3.3"
-          assert version("gamerhq-skill-event-manager") == "0.1.11"
+          assert version("gamerhq-skill-event-manager") == "0.1.12"
           assert version("gamerhq-skill-xp-progression") == "0.3.0"
           sys.path.insert(0,str(root))
           raise SystemExit(pytest.main(["-q","tests/test_phase5_native_completion_pair.py",
@@ -85,7 +85,7 @@ jobs:
           wheels = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.glob("*.whl")}
           assert len(wheels) == 3
           assert set(wheels) == {"gamerhq_skill_sdk-0.3.3-py3-none-any.whl",
-              "gamerhq_skill_event_manager-0.1.11-py3-none-any.whl",
+              "gamerhq_skill_event_manager-0.1.12-py3-none-any.whl",
               "gamerhq_skill_xp_progression-0.3.0-py3-none-any.whl"}
           record = dict(hostCommit=os.environ["HOST_COMMIT"], eventCommit=os.environ["EVENT_SOURCE_HEAD"],
               progressionCommit=os.environ["PROGRESSION_COMMIT"], wheels=wheels, offlinePair="PASS",

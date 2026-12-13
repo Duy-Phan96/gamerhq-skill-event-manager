@@ -421,5 +421,22 @@
       ],
       "published": false
     }
+  },
+  "eventVoiceDepartureCandidate": {
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/418",
+    "releaseCoordination": "https://github.com/Duy-Phan96/GamerHQ/issues/503",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/558",
+    "hostBase": "160c112c66f92a86803da0819d8d2bc590bb8ea4",
+    "hostCommit": "ae548ebcf27f0acd33b7eec52d2039d205ed53a6",
+    "skillBase": "38f5dc00953dcdbb4a0c302118d4bba8e987cfb1",
+    "candidateVersion": "0.1.12",
+    "newContract": "event-manager.event-voice-retire.v1",
+    "newCapabilities": [],
+    "sdkVersion": "0.3.3",
+    "sdkSha256": "5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57",
+    "status": "OFFLINE_PAIRED_CI_PENDING",
+    "productionApproved": false,
+    "liveAcceptanceComplete": false,
+    "notes": "Actorless exact-room retirement with gateway proof, pending join protection, existing per-event claim and Host lease, periodic scheduler fallback. New contract must not be exposed via member/browser management; no storage migration or tag authorized."
   }
 }
