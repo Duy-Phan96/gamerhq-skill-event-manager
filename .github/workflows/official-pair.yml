@@ -17,8 +17,8 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: f90e9542f3a3da74f6467a06abc5af64c0afc617
-      HOST_BASE: cb47da077e8cac7fec8b6a1ea973a9ba3565f2ce
+      HOST_COMMIT: 23a2d48e5a9b17dde13bda0855caabcf5e03cf09
+      HOST_BASE: 24cd87a970870076402d337a421e723ca6cf80b6
       SDK_SOURCE_COMMIT: 77184ebb255b02c72617ad3c282e9f0c17b3108b
       SDK_WHEEL_SHA256: 5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57
       SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -73,7 +73,7 @@ jobs:
               assert not source.is_relative_to(root.parent), source
               print(package.__name__, source)
           assert version("gamerhq-skill-sdk") == "0.3.3"
-          assert version("gamerhq-skill-event-manager") == "0.1.10"
+          assert version("gamerhq-skill-event-manager") == "0.1.11"
           assert "management_authority" in SkillContext.__dataclass_fields__
           sys.path.insert(0, str(root))
           raise SystemExit(pytest.main([
