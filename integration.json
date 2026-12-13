@@ -384,9 +384,30 @@
     "status": "PATCH_VERSION_CI_PENDING",
     "candidateVersion": "0.1.10",
     "priorQualifiedHead": "1ebe271934f7a399493591b806922dcff0922b22",
-    "priorQualificationRuns": [48970695980, 48970695941, 48970695939],
+    "priorQualificationRuns": [
+      48970695980,
+      48970695941,
+      48970695939
+    ],
     "versionNote": "Compatible patch candidate; exact 0.1.10 CI, separate owner merge/publication approval and Host release qualification required.",
     "productionApproved": false,
     "liveAcceptanceComplete": false
+  },
+  "eventScopedVoiceCandidate": {
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/503",
+    "voiceIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/418",
+    "skillPR": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/38",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/552",
+    "hostBase": "24cd87a970870076402d337a421e723ca6cf80b6",
+    "hostCommit": "6b204f0a9c11b91e3d360007a2c1b9321bd3913f",
+    "skillBase": "e82636645706390d79f3251ab9aee509093fdbed",
+    "sdkVersion": "0.3.3",
+    "sdkSha256": "5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57",
+    "newContract": "event-manager.event-voice-join.v1",
+    "status": "DRAFT_EXACT_PAIR_CI_PENDING",
+    "versionNote": "Unpublished draft; assign new immutable version before release.",
+    "liveAcceptanceComplete": false,
+    "productionApproved": false,
+    "rollback": "Reviewed managed voice inventory and backup/restore; preserve occupied or unknown legacy rooms, never downgrade alone after new event-scoped state."
   }
 }
