@@ -18,6 +18,7 @@ from .moderation import MODERATION_OPERATIONS, ModerationService
 from .direct_invites import can_issue, DirectInviteService, INVITE_OPERATIONS
 from .voice_lifecycle import handle_voice_join
 from .reminders import REMINDER_OPERATIONS, ReminderService
+from . import event_voice
 
 PREFIX = "event-manager."
 OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
@@ -28,7 +29,7 @@ OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "
     "application-preview", "application-submit", "application-get", "application-mine",
     "application-list", "application-review", "application-withdraw",
     "application-notification-claim", "application-notification-result",
-    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS + ("voice-join",) + REMINDER_OPERATIONS
+    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS + ("voice-join", "event-voice-join") + REMINDER_OPERATIONS
 APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("application-"))
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
@@ -128,6 +129,8 @@ class EventManagerSkill:
             return await ModerationService(service).handle(ctx, op, payload)
         if op in INVITE_OPERATIONS:
             return await DirectInviteService(service).handle(ctx, op, payload)
+        if op == "event-voice-join":
+            return await event_voice.join(ctx, service, payload)
         if op == "voice-join":
             return await handle_voice_join(ctx, service, payload)
         if op in REMINDER_OPERATIONS:
@@ -205,7 +208,7 @@ class EventManagerSkill:
             tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
             result = {"defaultDraft": {"name": "New Event", "kind": "once", "startDate": tomorrow, "localTime": "19:00",
                 "timezone": "UTC", "weekdays": [], "description": "", "game": "", "visibility": "private", "maxPlayers": 5,
-                "durationMinutes": 120, "voiceEnabled": False, "voiceLeadMinutes": 15, "voiceOpenLeadMinutes": 15,
+                "durationMinutes": 120, "voiceEnabled": True, "voiceLeadMinutes": 15, "voiceOpenLeadMinutes": 15,
                 "remindersEnabled": False, "chatEnabled": True,
                 "members": "", "invited": "", "convertLegacySchedule": False},
                 "participationPolicy": editor_policy()}
