@@ -16,6 +16,7 @@ from .application_policy import DIRECT_JOIN, requires_application, terms
 from .completion import lifecycle_evidence
 from .direct_invites import chat_grants, revise_grants, prune_grants
 from .voice_lifecycle import voice_members, valid_voice, initial_grace, join_candidate
+from . import event_voice
 
 ID = re.compile(r"^[a-zA-Z0-9-]{1,64}$")
 SCHEDULE_FIELDS = ("kind", "startDate", "localTime", "timezone", "weekdays")
@@ -487,6 +488,8 @@ class EventService:
             raise ManagementConflictError("Event synchronization is in progress; retry.")
         try:
             now = self.clock()
+            if await self.storage.get(event_voice.state_key(event_id)) is not None:
+                raise ManagementConflictError("Use the updated event voice controls.")
             # Recheck elapsed time after acquiring the claim. Ordinary writes,
             # scheduler transitions and resource reconciliation share this lock.
             join_candidate(event, self.current_session(event, await self.occurrences(event_id), now),
@@ -517,6 +520,7 @@ class EventService:
         try:
             config = EventConfig.parse(event["config"])
             occurrences = await self.occurrences(event_id)
+            await event_voice.reconcile(self, event, occurrences, resources, lock_key, token)
             for row in occurrences:
                 if not row.get("voice"):
                     continue
