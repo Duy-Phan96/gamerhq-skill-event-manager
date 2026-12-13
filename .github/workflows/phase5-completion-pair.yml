@@ -16,7 +16,7 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     env:
-      HOST_COMMIT: 02580efb7366de2660e8f506b8a3e582071b1ba8
+      HOST_COMMIT: 23a2d48e5a9b17dde13bda0855caabcf5e03cf09
       HOST_BASE: 24cd87a970870076402d337a421e723ca6cf80b6
       PROGRESSION_COMMIT: fa5b21ecb904fe0da0b5361720d34547d99de8f8
       EVENT_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
