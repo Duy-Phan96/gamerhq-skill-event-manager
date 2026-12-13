@@ -153,3 +153,31 @@ def test_legacy_voice_blocks_second_room_and_disabled_or_paused_denied():
                 await skill.handle(context(storage, port), "event-voice-join", {**payload, "eventRevision": 2})
             port.ensure_voice.assert_not_awaited()
     run(scenario)
+
+
+def test_leave_revokes_voice_and_disabled_event_does_not_open_room():
+    async def scenario():
+        storage = Storage()
+        service, event, port = await fixture(storage, lambda: NOW)
+        skill = create_skill()
+        payload = {"eventId": "raid", "eventRevision": event["revision"]}
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=NOW):
+            await skill.handle(context(storage, port, actor=11), "event-voice-join", payload)
+            await service.attendance_action("raid", "11", "leave-series", revision=event["revision"])
+            current = await service.get("raid")
+            assert "11" not in current["members"]
+            port.retire_voice.return_value = False
+            await service.reconcile("raid", port)
+            assert port.ensure_voice.await_args.kwargs["member_ids"] == (10,)
+            payload["eventRevision"] = current["revision"]
+            with pytest.raises(PermissionError):
+                await skill.handle(context(storage, port, actor=11), "event-voice-join", payload)
+            updated = {**current, "config": {**current["config"], "voiceEnabled": False}}
+            assert await storage.compare_and_set(service.key("raid"), current, updated)
+            port.ensure_voice.reset_mock()
+            with pytest.raises(PermissionError):
+                await skill.handle(context(storage, port), "event-voice-join", payload)
+            port.ensure_voice.assert_not_awaited()
+            await service.reconcile("raid", port)
+            assert port.ensure_voice.await_args.kwargs["member_ids"] == ()
+    run(scenario)
