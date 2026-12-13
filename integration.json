@@ -425,18 +425,29 @@
   "eventVoiceDepartureCandidate": {
     "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/418",
     "releaseCoordination": "https://github.com/Duy-Phan96/GamerHQ/issues/503",
-    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/558",
+    "hostPR": "https://github.com/Duy-Phan96/GamerHQ/pull/559",
     "hostBase": "160c112c66f92a86803da0819d8d2bc590bb8ea4",
-    "hostCommit": "ae548ebcf27f0acd33b7eec52d2039d205ed53a6",
+    "hostCommit": "357ebe59e3704c930bb000ee5516247040d09b28",
     "skillBase": "38f5dc00953dcdbb4a0c302118d4bba8e987cfb1",
     "candidateVersion": "0.1.12",
     "newContract": "event-manager.event-voice-retire.v1",
     "newCapabilities": [],
     "sdkVersion": "0.3.3",
     "sdkSha256": "5db5a43d6f54fd674e3b5230a1d3a05abd61feda59722188b92f559bd5238b57",
-    "status": "OFFLINE_PAIRED_CI_PENDING",
+    "status": "COMBINED_HOST_EXACT_PAIRED_CI_PENDING",
     "productionApproved": false,
     "liveAcceptanceComplete": false,
-    "notes": "Actorless exact-room retirement with gateway proof, pending join protection, existing per-event claim and Host lease, periodic scheduler fallback. New contract must not be exposed via member/browser management; no storage migration or tag authorized."
+    "notes": "Actorless exact-room retirement with gateway proof, pending join protection, existing per-event claim and Host lease, periodic scheduler fallback. New contract must not be exposed via member/browser management; no storage migration or tag authorized.",
+    "previousPair": {
+      "hostCommit": "ae548ebcf27f0acd33b7eec52d2039d205ed53a6",
+      "skillCommit": "3af4659ffdee598ea77c20d5afce64d64ab7554a",
+      "passedRuns": [
+        49135003918,
+        49135147847,
+        49135147825
+      ],
+      "failedRun": 49135147838,
+      "failure": "Stale 0.1.11 assertion in copied Phase 5 fixture; 169 tests and 26 subtests passed on each Python version; correct exact pin and rerun full behavioral test."
+    }
   }
 }

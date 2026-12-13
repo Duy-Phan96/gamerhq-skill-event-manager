@@ -44,7 +44,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: ae548ebcf27f0acd33b7eec52d2039d205ed53a6
+      HOST_COMMIT: 357ebe59e3704c930bb000ee5516247040d09b28
       HOST_BASE: 160c112c66f92a86803da0819d8d2bc590bb8ea4
       SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
