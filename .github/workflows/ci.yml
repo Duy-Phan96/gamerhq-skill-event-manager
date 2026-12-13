@@ -44,8 +44,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOST_COMMIT: 23a2d48e5a9b17dde13bda0855caabcf5e03cf09
-      HOST_BASE: 24cd87a970870076402d337a421e723ca6cf80b6
+      HOST_COMMIT: 357ebe59e3704c930bb000ee5516247040d09b28
+      HOST_BASE: 160c112c66f92a86803da0819d8d2bc590bb8ea4
       SKILL_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -100,7 +100,7 @@ jobs:
       - name: Verify real installed-wheel Host migration and resource boundaries
         working-directory: public-host
         run: |
-          python -c "from importlib.metadata import distribution; from gamerhq_skill_event_manager import create_skill; assert distribution('gamerhq-skill-event-manager').version == create_skill().manifest.version == '0.1.11'"
+          python -c "from importlib.metadata import distribution; from gamerhq_skill_event_manager import create_skill; assert distribution('gamerhq-skill-event-manager').version == create_skill().manifest.version == '0.1.12'"
           python -m pytest -q tests/test_event_skill_end_to_end.py tests/test_event_skill_discord.py tests/test_event_authority_cutover.py tests/test_skill_managed_resources.py tests/test_my_event_channels.py tests/test_public_event_cards.py tests/test_event_applications_host.py tests/test_event_invitation_continuation.py tests/test_managed_rules.py tests/test_server_operations.py tests/test_lobby_admin.py tests/test_lobby_moderation_host.py tests/test_event_voice_observations.py tests/test_event_reminders.py tests/test_management_actor_authority.py
       - name: Build and probe real Event Manager image without a Gateway
         working-directory: public-host

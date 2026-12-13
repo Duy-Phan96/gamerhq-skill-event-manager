@@ -184,3 +184,73 @@ def test_leave_revokes_voice_and_disabled_event_does_not_open_room():
             await service.reconcile("raid", port)
             assert port.ensure_voice.await_args.kwargs["member_ids"] == ()
     run(scenario)
+
+def test_trusted_departure_retires_only_exact_saved_room_without_domain_changes():
+    async def scenario():
+        storage = Storage()
+        service, event, port = await fixture(storage, lambda: NOW)
+        skill = create_skill()
+        payload = {"eventId": "raid", "eventRevision": event["revision"]}
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=NOW):
+            await skill.handle(context(storage, port), "event-voice-join", payload)
+            before = await service.get("raid")
+            retire = {"eventId": "raid", "channelId": "300"}
+            for actor in (10, 11, 40, True):
+                with pytest.raises(PermissionError):
+                    await skill.handle(context(storage, port, actor=actor), "event-voice-retire", retire)
+            with pytest.raises(PermissionError):
+                await skill.handle(context(storage, port, actor=None, guild=0), "event-voice-retire", retire)
+            with pytest.raises(ValueError):
+                await skill.handle(context(storage, port, actor=None), "event-voice-retire", {**retire, "channelId": "bad"})
+            assert await skill.handle(context(storage, port, actor=None), "event-voice-retire",
+                {**retire, "channelId": "301"}) == {"retired": False}
+            port.retire_voice.assert_not_awaited()
+            port.retire_voice.return_value = False
+            assert await skill.handle(context(storage, port, actor=None), "event-voice-retire", retire) == {"retired": False}
+            assert (await storage.get("event-voice.v1:raid"))["voice"]["channelId"] == "300"
+            port.retire_voice.return_value = True
+            assert await skill.handle(context(storage, port, actor=None), "event-voice-retire", retire) == {"retired": True}
+            assert (await storage.get("event-voice.v1:raid")) == {"voice": None, "pending": False}
+            assert await storage.get("effect.v1:raid") is None
+            assert await service.get("raid") == before
+            assert not await service.occurrences("raid")
+            port.retire_voice.reset_mock()
+            assert await skill.handle(context(storage, port, actor=None), "event-voice-retire", retire) == {"retired": False}
+            port.retire_voice.assert_not_awaited()
+            port.ensure_voice.return_value = {"channelId": "301", "resourceKey": "voice:raid"}
+            joined = await skill.handle(context(storage, port, actor=11), "event-voice-join", payload)
+            assert joined["channelId"] == "301"
+            assert await skill.handle(context(storage, port, actor=None), "event-voice-retire", retire) == {"retired": False}
+            port.retire_voice.assert_not_awaited()
+    run(scenario)
+
+
+def test_departure_conflicts_with_join_and_preserves_uncertain_retirement():
+    async def scenario():
+        storage = Storage()
+        service, event, port = await fixture(storage, lambda: NOW)
+        skill = create_skill()
+        payload = {"eventId": "raid", "eventRevision": event["revision"]}
+        retire = {"eventId": "raid", "channelId": "300"}
+        with patch("gamerhq_skill_event_manager.service.time.time", return_value=NOW):
+            await skill.handle(context(storage, port), "event-voice-join", payload)
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def fail_retirement(**kwargs):
+                entered.set()
+                await release.wait()
+                raise TimeoutError("simulated lost retirement response")
+
+            port.retire_voice.side_effect = fail_retirement
+            task = asyncio.create_task(skill.handle(context(storage, port, actor=None), "event-voice-retire", retire))
+            await entered.wait()
+            try:
+                with pytest.raises(ManagementConflictError):
+                    await skill.handle(context(storage, port, actor=11), "event-voice-join", payload)
+            finally:
+                release.set()
+                with pytest.raises(TimeoutError):
+                    await task
+            assert (await storage.get("event-voice.v1:raid"))["voice"]["channelId"] == "300"
+            assert await storage.get("effect.v1:raid") is None
+    run(scenario)

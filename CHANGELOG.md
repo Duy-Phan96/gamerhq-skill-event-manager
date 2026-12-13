@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12 — candidate
+
+- Add a trusted Host-only event voice retirement operation for verified last departure. Preserve the existing per-event claim and resource port; stale/occupied/uncertain rooms retain scheduler recovery. No event, attendance, reminder, XP, storage prefix or SDK capability change. Exact paired CI and protected release approval remain required.
+
 ## 0.1.11 — Event-scoped temporary voice candidate
 
 - Add a schedule-independent event-scoped temporary voice contract while retaining the legacy occurrence contract and resource identities.
