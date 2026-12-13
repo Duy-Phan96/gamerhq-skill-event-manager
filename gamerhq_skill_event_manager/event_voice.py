@@ -95,11 +95,15 @@ async def reconcile(service, event, rows, resources, lock, token):
             if not await service.storage.transact(checks={lock: token, key: before}, writes={key: after}):
                 raise ManagementConflictError("Event voice changed during cleanup.")
             return
-    if before.get("pending"):
-        # Unknown creation outcome: no links, no duplicate creation. The
-        # existing Host recovery path must verify the owned channel first.
-        return
+    # The scheduler's Host port cannot create a missing room. It can recover a
+    # known managed identity after a lost response, or fail closed if unknown.
+    # Reconcile current ACLs even on a previously occupied pending room.
     members = eligible_members(service, event, rows) if active else ()
     room = await resources.ensure_voice(key=room_key, name=event["config"]["name"], member_ids=members)
-    if not valid_voice(room, room_key) or room["channelId"] != before["voice"]["channelId"]:
+    if (not valid_voice(room, room_key) or
+            (before.get("voice") and room["channelId"] != before["voice"]["channelId"])):
         raise ValueError("Existing event voice identity changed; Host review required.")
+    if before.get("pending"):
+        after = {"voice": dict(room), "pending": False, "joinGraceUntil": initial_grace(service.clock())}
+        if not await service.storage.transact(checks={lock: token, key: before}, writes={key: after}):
+            raise ManagementConflictError("Event voice changed during recovery.")
