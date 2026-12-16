@@ -449,5 +449,35 @@
       "failedRun": 49135147838,
       "failure": "Stale 0.1.11 assertion in copied Phase 5 fixture; 169 tests and 26 subtests passed on each Python version; correct exact pin and rerun full behavioral test."
     }
+  },
+  "memberExperience511": {
+    "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/511",
+    "skillIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/28",
+    "version": "0.1.13",
+    "status": "REGISTERED_TRUSTED_HOST_CONTRACTS",
+    "contracts": [
+      "event-manager.appreciation-authorities.v1",
+      "event-manager.appreciation-presence.v1",
+      "event-manager.appreciation-candidates.v1",
+      "event-manager.appreciation-accept.v1",
+      "event-manager.appreciation-pending.v1",
+      "event-manager.appreciation-ack.v1",
+      "event-manager.appreciation-stats.v1"
+    ],
+    "supersedes": [
+      "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/29",
+      "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/30",
+      "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/31",
+      "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/32",
+      "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/33",
+      "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/34",
+      "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/35",
+      "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/pull/36"
+    ],
+    "companionProgression": "gamerhq-skill-xp-progression 0.4.0 (progression.appreciation-award.v1, progression.appreciation-setup.v1)",
+    "hostRequirement": "Host must deny event-manager.appreciation-* on the Web transport and call them only without actor.",
+    "newCapabilities": [],
+    "productionApproved": false,
+    "liveAcceptanceComplete": false
   }
 }
