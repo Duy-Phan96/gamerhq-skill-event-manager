@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.13 — Say Thanks (GamerHQ #511 R3/R4)
+
+- Add seven trusted Host-only contracts `event-manager.appreciation-{authorities,presence,candidates,accept,pending,ack,stats}.v1`. Every call with an actor is rejected; the Host must deny the namespace on the Web transport.
+- Presence is counted per scheduled occurrence inside the current event-scoped voice channel, from Host-confirmed segments of at most 60 seconds (`presence.v1:<event>:<start>:<member>`).
+- Say Thanks: giver needs 60 confirmed minutes, recipient any confirmed presence in the same occurrence; available until 2 hours after the scheduled end; cancelled sessions excluded; one thanks per giver, recipient and occurrence. Receipts, counters and the delivery outbox commit in one atomic transaction per recipient.
+- Private counters: given, received, distinct recipients, distinct givers.
+- No XP in this Skill: the Host forwards committed receipts to Progression 0.4.0 and acknowledges only verified terminal results.
+- Supersedes the unregistered #511 foundation drafts (#29–#36), rebuilt on 0.1.12 event-scoped voice. Existing contracts, storage prefixes and capabilities unchanged.
+
 ## 0.1.12 — candidate
 
 - Add a trusted Host-only event voice retirement operation for verified last departure. Preserve the existing per-event claim and resource port; stale/occupied/uncertain rooms retain scheduler recovery. No event, attendance, reminder, XP, storage prefix or SDK capability change. Exact paired CI and protected release approval remain required.

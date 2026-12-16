@@ -19,6 +19,7 @@ from .direct_invites import can_issue, DirectInviteService, INVITE_OPERATIONS
 from .voice_lifecycle import handle_voice_join
 from .reminders import REMINDER_OPERATIONS, ReminderService
 from . import event_voice
+from . import appreciation
 
 PREFIX = "event-manager."
 OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "delete", "history", "migrate-plan", "set-active",
@@ -29,7 +30,7 @@ OPERATIONS = ("list", "get", "validate", "create", "update", "delete-preview", "
     "application-preview", "application-submit", "application-get", "application-mine",
     "application-list", "application-review", "application-withdraw",
     "application-notification-claim", "application-notification-result",
-    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS + ("voice-join", "event-voice-join", "event-voice-retire") + REMINDER_OPERATIONS
+    "official-mine", "official-reassign-preview", "official-reassign") + COMPLETION_OPERATIONS + MODERATION_OPERATIONS + INVITE_OPERATIONS + ("voice-join", "event-voice-join", "event-voice-retire") + REMINDER_OPERATIONS + appreciation.OPERATIONS
 APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("application-"))
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
@@ -98,7 +99,7 @@ SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write
 
 
 class EventManagerSkill:
-    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.12", runtime_api_version="1",
+    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.13", runtime_api_version="1",
         description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
         permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
@@ -125,6 +126,8 @@ class EventManagerSkill:
         actor = getattr(ctx, "actor_id", None)
         if op in COMPLETION_OPERATIONS:
             return await CompletionService(service).handle(ctx, op, payload)
+        if op in appreciation.OPERATIONS:
+            return await appreciation.handle(ctx, service, op, payload)
         if op in MODERATION_OPERATIONS:
             return await ModerationService(service).handle(ctx, op, payload)
         if op in INVITE_OPERATIONS:
