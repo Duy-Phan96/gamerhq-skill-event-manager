@@ -930,6 +930,14 @@ class EventService:
             return "You left the event. Hosting was transferred."
         return "You left the event and its future sessions."
 
+    @staticmethod
+    def joins_series(event, actor):
+        """Join makes a permanent member: public, recurring, direct join, not yet a member."""
+        config = event["config"]
+        return (event["status"] == "active" and config["kind"] != "once" and config["visibility"] == "public"
+                and not requires_application(config) and actor not in event["members"]
+                and actor != event.get("ownerId"))
+
     async def attendance_action(self, event_id, actor, action, *, start_at=None, revision=None):
         actor = member_ids([actor])[0]
         event = await self.get(event_id)
@@ -950,6 +958,21 @@ class EventService:
         if action == "join" and event["status"] == "paused":
             raise ValueError("This event is currently paused. Ask the host to resume it.")
         await self.materialize(event_id)
+        if action == "join" and self.joins_series(event, actor):
+            # Owner 2026-12-22: one Join on a public recurring event registers
+            # for every session; Leave skips one, Leave Event Permanently ends it.
+            event = await self.refresh_invitations(await self.get(event_id))
+            if len(set(event["members"]) | {event.get("ownerId")} - {None}) >= event["config"]["maxPlayers"]:
+                raise ValueError("This event is full.")
+            try:
+                await self.update({**event["config"], "eventId": event_id, "revision": event["revision"],
+                    "members": event["members"] + [actor],
+                    "invited": [user for user in self.pending_invitee_ids(event) if user != actor]})
+            except ValueError as error:
+                if "full" in str(error):
+                    raise ValueError("An upcoming session is full. Try again later.") from error
+                raise
+            return "You joined all upcoming sessions. Use Leave to skip one session."
         now = self.clock()
         rows = [row for row in await self.occurrences(event_id)
                 if row["status"] in ("scheduled", "active")

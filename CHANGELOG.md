@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14 — Join once for recurring events
+
+- Owner 2026-12-22: **Join** on an active public recurring event with direct join makes the member a permanent event member, so every upcoming session lists them (existing auto-enrollment). **Leave** still skips only the next session; **Leave Event Permanently** (`leave-series`) ends the membership. One-time, private and application events keep the per-session join. Full events/sessions answer with a member-facing message. No contract, storage prefix or capability change.
+
 ## 0.1.13 — Say Thanks (GamerHQ #511 R3/R4)
 
 - Add seven trusted Host-only contracts `event-manager.appreciation-{authorities,presence,candidates,accept,pending,ack,stats}.v1`. Every call with an actor is rejected; the Host must deny the namespace on the Web transport.
