@@ -146,7 +146,8 @@ async def test_authorities_list_only_active_voice_sessions():
     store, clock, presence, _ = fixture()
     result = await presence.authorities(epoch=EPOCH)
     assert result == {"occurrences": [{"eventId": "test", "startAt": START, "endAt": START + 7200,
-        "channelId": "55", "eventRevision": 1, "revision": 1, "members": ["11", "22", "33"]}]}
+        "channelId": "55", "eventRevision": 1, "revision": 1, "members": ["11", "22", "33"],
+        "fixedPlace": False}]}
     assert (await presence.authorities(epoch=START + 1))["occurrences"] == []
     store.data["event-voice.v1:test"]["voice"] = None
     assert (await presence.authorities(epoch=EPOCH))["occurrences"] == []
@@ -225,6 +226,48 @@ async def test_pending_ack_and_tenant_isolation():
     other = AppreciationLedger(ledger.service, guild=456)
     with pytest.raises(ManagementConflictError):
         await other.pending(limit=25)
+
+
+@offline
+async def test_fixed_place_counts_presence_without_managed_voice():
+    store, _, presence, ledger = fixture()
+    store.data["event.v2:test"]["config"]["voiceEnabled"] = False
+    store.data["event-voice.v1:test"] = None
+    assert (await presence.authorities(epoch=EPOCH))["occurrences"] == []
+    result = await presence.authorities(epoch=EPOCH, places={"test": "77"})
+    assert result["occurrences"][0]["channelId"] == "77"
+    assert result["occurrences"][0]["fixedPlace"] is True
+    with pytest.raises(PermissionError):
+        await presence.record(**observation(channel_id="77"))
+    assert (await presence.record(**observation(channel_id="77"), fixed_place=True))["seconds"] == 60
+    for member in ("11", "22"):
+        for i in range(60):
+            await presence.record(**observation(member, channel_id="77", observed_from=START + i * 60,
+                                                observed_until=START + (i + 1) * 60), fixed_place=True)
+    assert (await ledger.accept(**accept()))["results"][0]["accepted"] is True
+
+
+@offline
+@pytest.mark.parametrize("places", [[], {"test": "abc"}, {"": "77"}, {"test": 77}])
+async def test_invalid_fixed_places_are_rejected(places):
+    _, _, presence, _ = fixture()
+    with pytest.raises(ValueError):
+        await presence.authorities(epoch=EPOCH, places=places)
+
+
+@offline
+async def test_fixed_place_contract_fields():
+    store, _, presence, _ = fixture()
+    ctx = SimpleNamespace(guild_id=123, actor_id=None, storage=store)
+    found = await appreciation.handle(ctx, presence.service, "appreciation-authorities",
+                                      {"epoch": EPOCH, "places": {"test": "77"}})
+    assert found["occurrences"][0]["channelId"] == "77"
+    payload = {"eventId": "test", "startAt": START, "memberId": "11", "channelId": "77", "eventRevision": 1,
+               "revision": 1, "observedFrom": START, "observedUntil": START + 60, "epoch": EPOCH}
+    with pytest.raises(ValueError):
+        await appreciation.handle(ctx, presence.service, "appreciation-presence", {**payload, "fixedPlace": "yes"})
+    assert (await appreciation.handle(ctx, presence.service, "appreciation-presence",
+                                      {**payload, "fixedPlace": True}))["seconds"] == 60
 
 
 @offline
