@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.15 — Say Thanks in fixed meeting places
+
+- Owner 2026-12-22: events that meet in an existing voice channel (Host fixed meeting place, e.g. Chill Lounge) count Say Thanks presence there. `appreciation-authorities.v1` accepts an optional `places` map (`{eventId: channelId}`) and returns `fixedPlace` per occurrence; `appreciation-presence.v1` accepts an optional boolean `fixedPlace`. Such events do not need the temporary event voice. Eligibility (event members and session participants), thresholds and storage are unchanged. Calls without the new fields behave exactly as before.
+
 ## 0.1.14 — Join once for recurring events
 
 - Owner 2026-12-22: **Join** on an active public recurring event with direct join makes the member a permanent event member, so every upcoming session lists them (existing auto-enrollment). **Leave** still skips only the next session; **Leave Event Permanently** (`leave-series`) ends the membership. One-time, private and application events keep the per-session join. Full events/sessions answer with a member-facing message. No contract, storage prefix or capability change.

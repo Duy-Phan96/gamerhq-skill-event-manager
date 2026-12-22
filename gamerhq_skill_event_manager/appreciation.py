@@ -230,8 +230,9 @@ class AppreciationLedger:
         return True
 
 
-def _require(payload, fields):
-    if not isinstance(payload, Mapping) or set(payload) != set(fields):
+def _require(payload, fields, optional=()):
+    if (not isinstance(payload, Mapping) or not set(fields) <= set(payload)
+            or not set(payload) <= set(fields) | set(optional)):
         raise ValueError("Use only the reviewed Say Thanks fields.")
     return payload
 
@@ -243,15 +244,18 @@ async def handle(ctx, service, op, payload):
         raise PermissionError("Say Thanks delivery is a trusted Host operation.")
     ledger = AppreciationLedger(service, guild=guild)
     if op == "appreciation-authorities":
-        _require(payload, ("epoch",))
-        return await ledger.presence.authorities(epoch=payload["epoch"])
+        _require(payload, ("epoch",), ("places",))
+        return await ledger.presence.authorities(epoch=payload["epoch"], places=payload.get("places"))
     if op == "appreciation-presence":
         p = _require(payload, ("eventId", "startAt", "memberId", "channelId", "eventRevision",
-                               "revision", "observedFrom", "observedUntil", "epoch"))
+                               "revision", "observedFrom", "observedUntil", "epoch"), ("fixedPlace",))
+        if p.get("fixedPlace", False) not in (True, False):
+            raise ValueError("Use only the reviewed Say Thanks fields.")
         return await ledger.presence.record(
             event_id=p["eventId"], start_at=p["startAt"], member=p["memberId"], channel_id=p["channelId"],
             event_revision=p["eventRevision"], occurrence_revision=p["revision"],
-            observed_from=p["observedFrom"], observed_until=p["observedUntil"], epoch=p["epoch"])
+            observed_from=p["observedFrom"], observed_until=p["observedUntil"], epoch=p["epoch"],
+            fixed_place=p.get("fixedPlace", False))
     if op == "appreciation-candidates":
         p = _require(payload, ("eventId", "giverId", "epoch"))
         return await ledger.candidates(event_id=p["eventId"], giver=p["giverId"], epoch=p["epoch"])
