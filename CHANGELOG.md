@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.16 — Join again after leaving permanently
+
+- Fix: a member who left a public recurring event permanently and pressed **Join** again was told they joined all upcoming sessions, but stayed missing from every session already planned (up to 28 days). Their own Join now takes back that opt-out. Removed legacy participants still need a new invitation. No contract, storage or capability change.
+
 ## 0.1.15 — Say Thanks in fixed meeting places
 
 - Owner 2026-12-22: events that meet in an existing voice channel (Host fixed meeting place, e.g. Chill Lounge) count Say Thanks presence there. `appreciation-authorities.v1` accepts an optional `places` map (`{eventId: channelId}`) and returns `fixedPlace` per occurrence; `appreciation-presence.v1` accepts an optional boolean `fixedPlace`. Such events do not need the temporary event voice. Eligibility (event members and session participants), thresholds and storage are unchanged. Calls without the new fields behave exactly as before.

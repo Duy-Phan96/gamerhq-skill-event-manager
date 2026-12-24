@@ -43,6 +43,8 @@ def test_leave_permanently_then_join_again():
         assert not any("20" in r["participants"] for r in await service.occurrences(eid) if r["status"] == "scheduled")
         assert "all upcoming sessions" in await service.attendance_action(eid, "20", "join")
         assert "20" in (await service.get(eid))["members"]
+        rows = [r for r in await service.occurrences(eid) if r["status"] == "scheduled"]
+        assert rows and all("20" in r["participants"] and "20" not in r.get("optOut", ()) for r in rows)
     run(scenario)
 
 

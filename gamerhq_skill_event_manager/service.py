@@ -238,7 +238,8 @@ class EventService:
             raise ManagementConflictError("Event already exists.")
         return self.present(event)
 
-    async def update(self, payload, *, accepting_invitee=None, application_acceptance=None, expected_event=None, direct_invites=False):
+    async def update(self, payload, *, accepting_invitee=None, application_acceptance=None, expected_event=None, direct_invites=False,
+                     rejoining=None):
         before = await self.refresh_invitations(await self.get(payload["eventId"]))
         if expected_event is not None and before != expected_event:
             raise ManagementConflictError("Event changed. Reopen applications.")
@@ -317,6 +318,11 @@ class EventService:
                 if (row["status"] != "scheduled" and not dormant) or row["startAt"] <= self.clock():
                     continue
                 exceptions = set(row.get("optOut", ()))
+                # Leaving permanently opted this member out of the known sessions;
+                # their own new Join takes that back.
+                returned = rejoining in added and rejoining in exceptions
+                if returned:
+                    exceptions.discard(rejoining)
                 exceptions.update(str(item["user_id"]) for item in row.get("legacyMembers", ()) if item.get("status") == "excluded")
                 if applicant is not None:
                     exceptions.discard(applicant)
@@ -330,6 +336,8 @@ class EventService:
                 updated = {**row, "participants": sorted(participants)}
                 if applicant is not None and applicant in row.get("optOut", ()):
                     updated["optOut"] = sorted(set(row["optOut"]) - {applicant})
+                if returned:
+                    updated["optOut"] = sorted(set(row["optOut"]) - {rejoining})
                 if scheduled:
                     updated["status"] = "scheduled"
                     updated["configSnapshot"] = after["config"]
@@ -967,7 +975,8 @@ class EventService:
             try:
                 await self.update({**event["config"], "eventId": event_id, "revision": event["revision"],
                     "members": event["members"] + [actor],
-                    "invited": [user for user in self.pending_invitee_ids(event) if user != actor]})
+                    "invited": [user for user in self.pending_invitee_ids(event) if user != actor]},
+                    rejoining=actor)
             except ValueError as error:
                 if "full" in str(error):
                     raise ValueError("An upcoming session is full. Try again later.") from error
