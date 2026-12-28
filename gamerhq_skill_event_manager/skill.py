@@ -15,7 +15,7 @@ from .service import DEFAULT_INVITATION_TTL_HOURS, EventService
 from . import official_authority as official
 from .completion import COMPLETION_OPERATIONS, CompletionService
 from .moderation import MODERATION_OPERATIONS, ModerationService
-from .direct_invites import can_issue, DirectInviteService, INVITE_OPERATIONS
+from .direct_invites import can_issue, canonical_member, DirectInviteService, INVITE_OPERATIONS
 from .voice_lifecycle import handle_voice_join
 from .reminders import REMINDER_OPERATIONS, ReminderService
 from . import event_voice
@@ -35,16 +35,35 @@ APPLICATION_OPERATIONS = frozenset(op for op in OPERATIONS if op.startswith("app
 MEMBER_OPERATIONS = frozenset(("attendance-plan", "attendance-save", "my-events", "invitations", "invite-response", "leave-membership")) | APPLICATION_OPERATIONS
 
 
+def signed_actor(actor):
+    return type(actor) is int and 0 < actor < 2**64
+
+
 def roster_ids(value):
     return member_ids([part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value)
 
 
-async def consent_payload(service, payload):
+async def consent_payload(service, payload, *, allow_direct=False):
+    """New roster entries become invitations unless an authorized host adds them directly.
+
+    ``directMembers`` is the Host's explicit request. It is honoured only for an
+    actor who may issue invitations for this event, and never where players have
+    to apply; otherwise the entries stay invitations.
+    """
+    direct = payload.get("directMembers", False)
+    if type(direct) is not bool:
+        raise ValueError("Direct members must be boolean.")
+    payload = {key: value for key, value in payload.items() if key != "directMembers"}
     existing = await service.get(payload["eventId"]) if payload.get("eventId") else {}
     existing_members = set(existing.get("members", ()))
     requested = set(roster_ids(payload.get("members", sorted(existing_members))))
     pending = service.pending_invitee_ids(existing) if existing else []
     invited = set(roster_ids(payload.get("invited", pending)))
+    config = {**existing.get("config", {}), **payload}
+    if direct and allow_direct is True and not requires_application(config):
+        if not all(canonical_member(user) for user in requested - existing_members):
+            raise ValueError("Choose current server members.")
+        return {**payload, "members": sorted(requested), "invited": sorted(invited - requested)}
     return {**payload, "members": sorted(requested & existing_members),
             "invited": sorted(invited | (requested - existing_members - {payload.get("ownerId")}))}
 
@@ -297,10 +316,11 @@ class EventManagerSkill:
             return {"occurrence": await service.participate(event_id, int(stamp), members, revision=payload["revision"],
                     expected_event=event if event.get("official") is True else None), "synchronizationPending": True}
         if op == "validate":
-            payload, classification, _ = await official.editor_payload(ctx, service, op, payload)
+            payload, classification, existing = await official.editor_payload(ctx, service, op, payload)
             if actor is not None and not payload.get("eventId"):
                 payload = {**payload, "ownerId": str(actor)}
-            result = await service.validate(await consent_payload(service, payload))
+            allow = await can_issue(ctx, existing) if payload.get("eventId") else signed_actor(actor)
+            result = await service.validate(await consent_payload(service, payload, allow_direct=allow))
             if classification:
                 result["official"] = True
             return result
@@ -310,18 +330,20 @@ class EventManagerSkill:
             payload, classification, _ = await official.editor_payload(ctx, service, op, payload)
             if actor is not None:
                 payload["ownerId"] = str(actor)
-            event = await service.create(await consent_payload(service, payload),
+            event = await service.create(await consent_payload(service, payload, allow_direct=signed_actor(actor)),
                                          legacy_retry_payload=payload if actor is None else None,
                                          official=classification,
-                                         direct_invites=type(actor) is int and 0 < actor < 2**64)
+                                         direct_invites=signed_actor(actor))
             await service.materialize(event["id"])
             return {"event": event, "synchronizationPending": True}
         if op == "update":
             payload, classification, existing = await official.editor_payload(ctx, service, op, payload)
             issue_direct = await can_issue(ctx, existing)
-            event = await service.update(await consent_payload(service, payload),
+            changes = await consent_payload(service, payload, allow_direct=issue_direct)
+            event = await service.update(changes,
                                          expected_event=existing if classification or issue_direct else None,
-                                         direct_invites=issue_direct)
+                                         direct_invites=issue_direct,
+                                         rejoining=changes["members"] if issue_direct else ())
             return {"event": event, "synchronizationPending": True}
         event = await service.get(payload["eventId"])
         if event.get("official") is True:

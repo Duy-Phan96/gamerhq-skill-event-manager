@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.16 — Join again after leaving permanently
+## 0.1.16 — Add players directly, join again after leaving permanently
 
+- GamerHQ #551: `validate`, `create` and `update` accept an optional boolean `directMembers`. When the host or an authorized event manager sets it, new entries in `members` become members at once, including planned sessions and chat access. Without the flag, without that authority, for imported events and where players must apply, new entries stay invitations exactly as before. Capacity and revision checks are unchanged. Invitations and their contracts stay for compatibility. No storage or capability change; Hosts detect the option by version 0.1.16.
 - Fix: a member who left a public recurring event permanently and pressed **Join** again was told they joined all upcoming sessions, but stayed missing from every session already planned (up to 28 days). Their own Join now takes back that opt-out. Removed legacy participants still need a new invitation. No contract, storage or capability change.
 
 ## 0.1.15 — Say Thanks in fixed meeting places

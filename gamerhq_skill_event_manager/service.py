@@ -92,7 +92,7 @@ class EventService:
 
     def draft(self, payload):
         config = {k: v for k, v in payload.items() if k not in ("eventId", "revision", "members", "invited",
-                  "requestId", "ownerId", "convertLegacySchedule", "invitationTtlHours")}
+                  "requestId", "ownerId", "convertLegacySchedule", "invitationTtlHours", "directMembers")}
         # Select-option values are strings in Management UI Schema V1.
         if isinstance(config.get("weekdays"), (list, tuple)):
             config["weekdays"] = [int(d) if isinstance(d, str) and d in "0123456" and len(d) == 1 else d for d in config["weekdays"]]
@@ -239,7 +239,7 @@ class EventService:
         return self.present(event)
 
     async def update(self, payload, *, accepting_invitee=None, application_acceptance=None, expected_event=None, direct_invites=False,
-                     rejoining=None):
+                     rejoining=()):
         before = await self.refresh_invitations(await self.get(payload["eventId"]))
         if expected_event is not None and before != expected_event:
             raise ManagementConflictError("Event changed. Reopen applications.")
@@ -318,11 +318,10 @@ class EventService:
                 if (row["status"] != "scheduled" and not dormant) or row["startAt"] <= self.clock():
                     continue
                 exceptions = set(row.get("optOut", ()))
-                # Leaving permanently opted this member out of the known sessions;
-                # their own new Join takes that back.
-                returned = rejoining in added and rejoining in exceptions
-                if returned:
-                    exceptions.discard(rejoining)
+                # Leaving permanently opted these members out of the known sessions;
+                # their own new Join, or a direct add by the host, takes that back.
+                returned = set(rejoining) & added & exceptions
+                exceptions -= returned
                 exceptions.update(str(item["user_id"]) for item in row.get("legacyMembers", ()) if item.get("status") == "excluded")
                 if applicant is not None:
                     exceptions.discard(applicant)
@@ -337,7 +336,7 @@ class EventService:
                 if applicant is not None and applicant in row.get("optOut", ()):
                     updated["optOut"] = sorted(set(row["optOut"]) - {applicant})
                 if returned:
-                    updated["optOut"] = sorted(set(row["optOut"]) - {rejoining})
+                    updated["optOut"] = sorted(set(updated["optOut"]) - returned)
                 if scheduled:
                     updated["status"] = "scheduled"
                     updated["configSnapshot"] = after["config"]
@@ -976,7 +975,7 @@ class EventService:
                 await self.update({**event["config"], "eventId": event_id, "revision": event["revision"],
                     "members": event["members"] + [actor],
                     "invited": [user for user in self.pending_invitee_ids(event) if user != actor]},
-                    rejoining=actor)
+                    rejoining=(actor,))
             except ValueError as error:
                 if "full" in str(error):
                     raise ValueError("An upcoming session is full. Try again later.") from error
