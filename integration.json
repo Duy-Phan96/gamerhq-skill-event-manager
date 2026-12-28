@@ -453,7 +453,7 @@
   "memberExperience511": {
     "trackingIssue": "https://github.com/Duy-Phan96/GamerHQ/issues/511",
     "skillIssue": "https://github.com/Duy-Phan96/gamerhq-skill-event-manager/issues/28",
-    "version": "0.1.16",
+    "version": "0.1.17",
     "status": "REGISTERED_TRUSTED_HOST_CONTRACTS",
     "contracts": [
       "event-manager.appreciation-authorities.v1",

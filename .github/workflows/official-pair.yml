@@ -73,7 +73,7 @@ jobs:
               assert not source.is_relative_to(root.parent), source
               print(package.__name__, source)
           assert version("gamerhq-skill-sdk") == "0.3.3"
-          assert version("gamerhq-skill-event-manager") == "0.1.16"
+          assert version("gamerhq-skill-event-manager") == "0.1.17"
           assert "management_authority" in SkillContext.__dataclass_fields__
           sys.path.insert(0, str(root))
           raise SystemExit(pytest.main([
