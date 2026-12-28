@@ -82,6 +82,7 @@ FIELDS = (
     field("timezone", "Timezone", "timezone", required=True),
     field("weekdays", "Recurring weekdays", "multi_select", options=tuple(
         ManagementFieldOption(str(index), name) for index, name in enumerate(DAY_NAMES))),
+    field("lastDate", "Last date (YYYY-MM-DD, empty = no end)"),
     field("visibility", "Visibility", "select", options=(
         ManagementFieldOption("private", "Private"), ManagementFieldOption("public", "Public"))),
     field("maxPlayers", "Maximum players", "integer", minimum=1, maximum=500),
@@ -118,7 +119,7 @@ SCHEMA = ManagementUiSchema(version="1", read_contract=PREFIX + "list.v1", write
 
 
 class EventManagerSkill:
-    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.16", runtime_api_version="1",
+    manifest = SkillManifest(id="event-manager", name="Event Manager", version="0.1.17", runtime_api_version="1",
         description="Persistent events, managed community areas and internal occurrences.", author="GamerHQ",
         permissions=("storage.skill", "storage.atomic", "scheduler.jobs", "discord.resources.manage"),
         management_apis=SkillManagementApis(exposes=tuple(ManagementApiContract(PREFIX + op + ".v1") for op in OPERATIONS)),
@@ -365,6 +366,7 @@ class EventManagerSkill:
             config = event["config"]
             result = {"event": {**config,
                 "remindersEnabled": config.get("remindersEnabled", config["voiceEnabled"]),
+                "lastDate": config.get("lastDate", ""),
                 "voiceOpenLeadMinutes": config.get("voiceOpenLeadMinutes", config["voiceLeadMinutes"]),
                 "members": ",".join(event["members"]), "invited": ",".join(service.pending_invitee_ids(event)),
                 "invitationTtlHours": event.get("invitationTtlHours", DEFAULT_INVITATION_TTL_HOURS),

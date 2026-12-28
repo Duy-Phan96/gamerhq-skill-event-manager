@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.17 — Last date for recurring events
+
+- GamerHQ #152: recurring events accept an optional `lastDate` (`YYYY-MM-DD`, empty = no end). No session is planned after that day, later planned sessions are cancelled when the date is moved forward, and the event closes 72 hours after its final session like a one-time event; history stays. Events without a last date keep their exact stored configuration. An update that does not mention `lastDate` keeps it, so an older Host cannot remove it by accident.
+- Rollback: 0.1.16 does not know the field. Clear the last date of every event before going back to an older version.
+
 ## 0.1.16 — Add players directly, join again after leaving permanently
 
 - GamerHQ #551: `validate`, `create` and `update` accept an optional boolean `directMembers`. When the host or an authorized event manager sets it, new entries in `members` become members at once, including planned sessions and chat access. Without the flag, without that authority, for imported events and where players must apply, new entries stay invitations exactly as before. Capacity and revision checks are unchanged. Invitations and their contracts stay for compatibility. No storage or capability change; Hosts detect the option by version 0.1.16.

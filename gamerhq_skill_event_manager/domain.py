@@ -61,6 +61,7 @@ class EventConfig:
     voiceOpenLeadMinutes: int | None = None
     participationMode: str = DIRECT_JOIN
     applicationQuestions: tuple[dict, ...] = ()
+    lastDate: str = ""
 
     @classmethod
     def parse(cls, payload):
@@ -98,6 +99,17 @@ class EventConfig:
                 raise ValueError("Use YYYY-MM-DD and HH:MM local time.")
         except (TypeError, ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError("Use a valid date, HH:MM local time and IANA timezone.") from exc
+        if event.lastDate != "":
+            if event.kind != "recurring":
+                raise ValueError("Only recurring events can have a last date.")
+            try:
+                last = date.fromisoformat(event.lastDate)
+                if last.isoformat() != event.lastDate:
+                    raise ValueError
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Use YYYY-MM-DD for the last date.") from exc
+            if last < day:
+                raise ValueError("The last date cannot be before the first date.")
         if event.visibility not in ("public", "private"):
             raise ValueError("Choose public or private visibility.")
         if event.participationMode not in (DIRECT_JOIN, APPLICATION_REQUIRED):
@@ -131,10 +143,29 @@ class EventConfig:
             result.pop("remindersEnabled")
         if self.voiceOpenLeadMinutes is None:
             result.pop("voiceOpenLeadMinutes")
+        if not self.lastDate:
+            result.pop("lastDate")
         return result
 
     def first_instant(self):
         return int(local_instant(date.fromisoformat(self.startDate), time.fromisoformat(self.localTime), self.timezone).timestamp())
+
+    def last_instant(self):
+        """Start of the final session; None for a series without a last date."""
+        if self.kind == "once":
+            return self.first_instant()
+        if not self.lastDate:
+            return None
+        day = date.fromisoformat(self.lastDate)
+        origin = date.fromisoformat(self.startDate)
+        wall = time.fromisoformat(self.localTime)
+        while day > origin:
+            if day.weekday() in self.weekdays:
+                resolved = local_instant(day, wall, self.timezone)
+                if resolved.date() == day:
+                    return int(resolved.timestamp())
+            day -= timedelta(days=1)
+        return self.first_instant()
 
     def occurrences(self, *, after: int, through: int, limit: int = 100, independent_first=True):
         """Bounded rolling window; never scans from a years-old series origin."""
@@ -146,6 +177,8 @@ class EventConfig:
         wall = time.fromisoformat(self.localTime)
         day = max(origin, datetime.fromtimestamp(after, tz).date() - timedelta(days=1))
         end = datetime.fromtimestamp(through, tz).date()
+        if self.lastDate:
+            end = min(end, date.fromisoformat(self.lastDate))
         if (end - day).days > 366:
             raise ValueError("Materialization horizon cannot exceed 366 days.")
         result = set()
@@ -169,7 +202,8 @@ class EventConfig:
         else:
             names = [DAY_NAMES[d] for d in self.weekdays]
             days = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-            summary = f"Every {days} at {self.localTime} ({self.timezone})."
+            until = f" until {self.lastDate}" if self.lastDate else ""
+            summary = f"Every {days} at {self.localTime} ({self.timezone}){until}."
         # Future start dates need a window around the start, not around now.
         origin = self.first_instant()
         start = max(now, origin - 1)

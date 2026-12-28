@@ -109,12 +109,17 @@ class EventService:
             if ("applicationQuestions" not in payload and
                     payload.get("participationMode") != DIRECT_JOIN and "applicationQuestions" in previous):
                 payload["applicationQuestions"] = previous["applicationQuestions"]
+            # A Host that does not know the last date must not remove it silently.
+            if "lastDate" not in payload and "lastDate" in previous and payload.get("kind") == "recurring":
+                payload["lastDate"] = previous["lastDate"]
         config = self.draft(payload)
         if requires_application(config.to_dict()) and existing and any(
                 key in existing for key in ("legacy", "legacyEventIds", "legacyRecurrence")):
             raise ValueError("Applications are not available for imported events.")
         if require_future and existing is None and config.kind == "once" and config.preview(self.clock())["nextOccurrence"] is None:
             raise ValueError("A new one-time event must start in the future.")
+        if require_future and existing is None and config.lastDate and config.preview(self.clock())["nextOccurrence"] is None:
+            raise ValueError("This event has no upcoming session. Choose a later last date.")
         def ids(value):
             return member_ids([part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value)
         members = ids(payload.get("members", existing["members"] if existing else []))
@@ -446,16 +451,16 @@ class EventService:
         return self.present(after)
 
     async def expire_finished_once(self, event_id):
-        """Close a one-time event 72 hours after its scheduled end; keep history."""
+        """Close an event 72 hours after its final scheduled end; keep history."""
         event = await self.get(event_id)
         config = EventConfig.parse(event["config"])
-        if event["status"] == "deleted" or config.kind != "once":
+        if event["status"] == "deleted" or config.last_instant() is None:
             return event
         roster_key = "roster.v2:" + event_id
         roster = await self.storage.get(roster_key)
         rows = await self.occurrences(event_id)
         # Match the saved schedule, excluding replaced/cancelled former dates.
-        stamp = config.first_instant()
+        stamp = config.last_instant()
         if event.get("legacyRecurrence"):
             stamp += int(event["legacyRecurrence"]["firstStartAt"]) % 60
         relevant = [row for row in rows if row["startAt"] == stamp
